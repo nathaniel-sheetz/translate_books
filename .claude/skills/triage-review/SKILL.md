@@ -72,10 +72,17 @@ python -X utf8 scripts/run_triage.py status --project five-little-peppers
 
 ### The CLI and the model are pinned, and the pins are the point
 
-`TRIAGE_CONFIDENCE_FLOOR` (0.85) is one number for the whole corpus, swept against
-verdicts from one model on one CLI — **Cursor, `cursor-grok-4.6-medium`**. A wave
-on some other pair is scored by a floor nobody tuned for it. Three rungs each,
-highest first:
+Each verdict is held to its own model's floor, swept on one model, one CLI, one
+effort. Two pairs are calibrated:
+
+| pair | floor | role |
+|---|---|---|
+| Cursor, `cursor-grok-4.6-medium` | 0.85 (`TRIAGE_CONFIDENCE_FLOOR`) | primary, the default |
+| Claude, `claude-sonnet-5-5`, effort `medium` | 0.92 (`TRIAGE_MODEL_FLOORS`) | backup, when Cursor is out of usage |
+
+The backup hides no more real defects than Grok but removes only about 63% of the
+noise Grok removes — about 75% of dictionary noise, under 40% of grammar noise
+(`docs/design/claude-triage-calibration.md`). Three rungs each, highest first:
 
 1. `--worker-model` / `--cli` on `prepare`
 2. this book's `triage_worker_model` / `triage_headless_cli` (`harness.py config-set`)
@@ -83,23 +90,27 @@ highest first:
 
 **The CLI rung ignores the book's `headless_cli`.** A book translated and judged
 on Claude still triages on Cursor: this pass filters checker findings, not prose,
-and the floor only holds where it was swept. Do not "fix" that by passing
-`--cli claude` or `--cli codex` — neither has a row in `DEFAULT_TRIAGE_MODEL`,
-so that run is unpinned and uncalibrated. `triage_headless_cli: auto` un-pins the pass back to
-the book if an operator asks for it.
+and Grok removes more noise. Use `--cli claude` (or `triage_headless_cli: claude`)
+only when Cursor cannot run — no usage left, or `cursor-agent` missing — and say
+in the consent block that this is the backup and what it costs. Never `--cli
+codex`: it has no row, so that run is unpinned and uncalibrated.
+`triage_headless_cli: auto` un-pins the pass back to the book if an operator asks
+for it.
 
 `status` reports `model_source` (which rung answered), `effective.cli_source`, and
-`calibrated_model` (what the floor was swept on). **If the model and
-`calibrated_model` disagree, or `calibrated_model` is null, say so in your consent
-block** — the run is allowed, but the floor applied to it was not measured for it.
+`calibrated_model` / `calibrated_effort` (what the floor was swept on), and the
+`floor` this wave's verdicts will be held to. **If the model and
+`calibrated_model` disagree, `calibrated_model` is null, or `effective.effort`
+differs from `calibrated_effort`, say so in your consent block** — the run is
+allowed, but the floor applied to it was not measured for it.
 
 A pinned CLI is never swapped for a missing binary, so on a machine without
 `cursor-agent` the pass stops at `preflight_error` rather than quietly running
-sonnet. Relay that message verbatim; `status`'s `instructions` adds the one way
+the backup. Relay that message verbatim; `status`'s `instructions` adds the one way
 off the pin.
 
 Effort depends on the CLI. On Claude it rides in argv, so
-`headless_effort_triage` (default `medium`) is the lever. On Cursor it is part of
+`headless_effort_triage` (default `medium`, the calibrated level — leave it) is the lever. On Cursor it is part of
 the model id — the calibrated `cursor-grok-4.6-medium` names its own, and
 `status` reports it as `effort: medium`, `effort_channel: model_id`. To run a
 different level, pin the listed id for it (`cursor-grok-4.6-low`) or pass
@@ -199,9 +210,11 @@ python -X utf8 scripts/replay_triage.py --exam
 
 Scores recorded verdicts against human marks and sweeps the floor, reporting **real
 defects lost** (must be 0 — the veto, whatever the benefit) and **noise removed**.
-`--exam` excludes the frozen holdout books for you. Do not propose a floor change
-without output from this script attached, and do not edit
-`TRIAGE_CONFIDENCE_FLOOR` in `web_ui/evaluations.py` on a hunch.
+`--exam` excludes the frozen holdout books for you; `--model claude-sonnet-5-5
+--effort medium` scores the backup's verdicts alone against its own floor. Do not
+propose a floor change without output from this script attached, and do not edit
+`TRIAGE_CONFIDENCE_FLOOR` or `TRIAGE_MODEL_FLOORS` in `web_ui/evaluations.py` on a
+hunch.
 
 A fresh wave is unscoreable until someone marks the set it just judged: `prepare`
 skips every finding a human already marked, so a wave and the labelled corpus start

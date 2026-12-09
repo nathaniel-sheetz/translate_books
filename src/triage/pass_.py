@@ -56,20 +56,23 @@ TEMPLATE = "triage_coded_finding.txt"
 DEFAULT_ITEMS_PER_JOB = 20
 DEFAULT_CONCURRENCY = 3
 
-#: The model ``TRIAGE_CONFIDENCE_FLOOR`` was calibrated against, per CLI.
+#: The model each CLI's confidence floor was calibrated against.
 #:
-#: The floor is one number for the whole corpus and it was swept against
-#: verdicts from one model. A wave run on some other model is scored by a floor
+#: Each floor was swept against verdicts from one model at one effort. A wave
+#: run on some other model is held to a floor
 #: nobody tuned for it, so the model has to be pinned somewhere every surface
 #: reaches rather than typed onto a flag each time -- which is what stood
 #: between this pass and a button.
 #:
-#: ``claude`` is ``None`` deliberately: no Claude model has been through
-#: ``scripts/replay_triage.py --exam``, and naming one here would assert a
-#: calibration that does not exist. That book falls through to the CLI's own
-#: default and :func:`status` reports the mismatch rather than hiding it.
+#: The ``claude`` row is the backup, for when Cursor is out of usage: Sonnet 5.5
+#: at medium effort, calibrated 2026-12-08 against Grok's recorded verdicts
+#: (``docs/design/claude-triage-calibration.md``). It holds its verdicts to its
+#: own floor, 0.92 (``web_ui.evaluations.TRIAGE_MODEL_FLOORS``), and at that
+#: floor removes about 63% of the noise Grok removes -- the dictionary checker
+#: about 75%, grammar under 40%. It did not match Grok, which is why
+#: ``DEFAULT_TRIAGE_CLI`` stays ``cursor``.
 #:
-#: The cursor row is grok 4.6 at medium effort, not fast — the model all 502
+#: The cursor row is grok 4.6 at medium effort, not fast — the model the
 #: recorded verdicts ran on. It is spelled in the CLI's *current* id scheme:
 #: the calibration ran as ``grok-4.6[effort=medium,fast=false]``, and
 #: ``cursor-agent`` has since renamed that exact combination to
@@ -79,7 +82,16 @@ DEFAULT_CONCURRENCY = 3
 #: closed at the launcher's model gate rather than running something else.
 DEFAULT_TRIAGE_MODEL: dict[str, Optional[str]] = {
     "cursor": "cursor-grok-4.6-medium",
-    "claude": None,
+    "claude": "claude-sonnet-5-5",
+}
+
+#: The effort each row above was calibrated at. A Claude model id does not name
+#: its effort, so the floor is keyed on both, and a wave at any other effort is
+#: held to the model's highest floor and flagged by :func:`status`. ``None``:
+#: the effort is spelled inside the model id (Cursor).
+CALIBRATED_TRIAGE_EFFORT: dict[str, Optional[str]] = {
+    "cursor": None,
+    "claude": "medium",
 }
 
 #: Per-book override of the row above, set with
@@ -92,8 +104,8 @@ MODEL_CONFIG_KEY = "triage_worker_model"
 #: family pins nothing. Most books here are ``headless_cli: claude`` or ``auto``,
 #: and the dashboard's Flask process is a plain shell where ``detect_host`` says
 #: ``unknown`` and the ladder's last tier answers ``claude`` -- all of which land
-#: on the ``claude`` row, which is ``None`` on purpose, and the wave then runs
-#: whatever the launcher defaults to against a floor nobody swept for it. Every
+#: on the ``claude`` row -- once ``None``, now the Claude backup, which removes
+#: less noise than the Cursor pair (see ``DEFAULT_TRIAGE_MODEL``). Every
 #: surface that ran this pass typed ``--cli cursor`` by hand, and a button has no
 #: hand: the same gap the model ladder closed, one rung further out.
 #:
@@ -101,8 +113,8 @@ MODEL_CONFIG_KEY = "triage_worker_model"
 #: model ladder ignores its ``worker_model``: which backend writes and judges a
 #: book is a decision about its prose, while this pass only filters what the
 #: coded checkers said about it. A book that must triage on the other family says
-#: so with ``triage_headless_cli`` -- and ``status`` reports ``calibrated_model``
-#: as ``None`` there, because that is what moving off this row costs.
+#: so with ``triage_headless_cli`` -- and ``status`` reports that family's own
+#: ``calibrated_model`` (``None`` where none has been swept) and floor.
 DEFAULT_TRIAGE_CLI = "cursor"
 
 #: Per-book override of the row above, set with
@@ -338,7 +350,7 @@ def _resolve_triage_cli(cfg: dict, override: Optional[str]) -> tuple[Optional[st
     vocabulary, and ``repo-default`` is a *decided* source there: a pin is never
     second-guessed against PATH, so a machine without ``cursor-agent`` gets the
     launcher's own "not on PATH" message rather than a silent swap onto a family
-    with no calibrated model at all.
+    calibrated to remove less noise.
 
     ``(None, "auto")`` when the book pins ``auto``, which is a book saying "do
     not pin this pass". The answer goes back to ``resolve_profile``'s own ladder
@@ -453,9 +465,12 @@ _STATUS_SCHEMA = {
     "nothing did and the CLI's own default answered (see effective.worker_model_source)",
     "calibrated_model": "the model the floor was swept against on this CLI, or null when "
     "none has been. Compare with effective.worker_model before trusting the floor",
+    "calibrated_effort": "the effort calibrated_model was swept at, or null where the model "
+    "id spells it (Cursor). Compare with effective.effort",
     "preflight_error": "why a wave could not start here (binary missing, not logged in, "
     "model rejected), or null",
-    "floor": "TRIAGE_CONFIDENCE_FLOOR: the confidence at or above which a suppress hides",
+    "floor": "the confidence at or above which a suppress from this wave's model and effort "
+    "hides (web_ui.evaluations.triage_floor_for)",
     "pending_drafts": "drafts already on disk that a commit would read. prepare clears "
     "these unless keep_drafts refuses instead",
     "instructions": "next step",
@@ -487,7 +502,7 @@ def status(
     read an error string to tell the two apart cannot be written.
     """
     from src.harness.state import load_config
-    from web_ui.evaluations import TRIAGE_CONFIDENCE_FLOOR
+    from web_ui.evaluations import triage_floor_for
 
     project_dir = Path(project_dir)
     if items_per_job < 1:
@@ -520,17 +535,29 @@ def status(
         instructions = "Fix the CLI error above; nothing can run until then."
         if prof.cli_source == "repo-default":
             # The pin is why this machine is being asked for a CLI it may not
-            # have, so the way off it belongs in the same breath. Not a
-            # recommendation: the other family has no calibrated model, which is
-            # what `calibrated_model: null` beside it says.
+            # have, so the way off it belongs in the same breath: the Claude
+            # backup, calibrated with a floor of its own but removing less noise.
             instructions += (
                 f" This pass pins {prof.cli} because the confidence floor was "
-                f"calibrated there; `harness.py config-set --key {CLI_CONFIG_KEY}` "
-                "moves this book off it, at the cost of running uncalibrated."
+                f"calibrated there; `harness.py config-set --key {CLI_CONFIG_KEY} "
+                "--value claude` moves this book onto the Claude backup "
+                f"({DEFAULT_TRIAGE_MODEL['claude']}, effort "
+                f"{CALIBRATED_TRIAGE_EFFORT['claude']}), which removes less noise."
             )
     else:
         instructions = (
             f"Run `prepare --project {project_dir.name}` to render {jobs} job(s)."
+        )
+    calibrated_effort = CALIBRATED_TRIAGE_EFFORT.get(prof.cli)
+    if (
+        calibrated_effort
+        and prof.worker_model == DEFAULT_TRIAGE_MODEL.get(prof.cli)
+        and prof.effort != calibrated_effort
+    ):
+        effort_label = prof.effort or "the CLI's own default"
+        instructions += (
+            f" Effort {effort_label} is not the calibrated {calibrated_effort}; "
+            "its verdicts are held to this model's highest floor."
         )
 
     return {
@@ -544,8 +571,9 @@ def status(
         "effective": prof.to_payload(),
         "model_source": model_source,
         "calibrated_model": DEFAULT_TRIAGE_MODEL.get(prof.cli),
+        "calibrated_effort": calibrated_effort,
         "preflight_error": preflight,
-        "floor": TRIAGE_CONFIDENCE_FLOOR,
+        "floor": triage_floor_for(prof.worker_model, prof.effort),
         "pending_drafts": len(_live_drafts(project_dir)),
         "instructions": instructions,
         "_schema": _STATUS_SCHEMA,
@@ -993,7 +1021,7 @@ _COMMIT_SCHEMA = {
     "already_recorded": "items that already carried a verdict; commit is re-runnable",
     "suppressed": "verdicts that will actually hide a finding (suppress at or above the floor)",
     "kept": "verdicts that hide nothing: keep, or suppress below the floor",
-    "floor": "TRIAGE_CONFIDENCE_FLOOR the counts above were split on",
+    "floor": "the floor the counts above were split on, for this run's model and effort",
     "by_eval": "{eval_name: {suppressed, kept}}",
     "failed": "list of {job, problem}. The draft was renamed to <job>.rejected.json, so "
     "re-running fanout re-runs the job",
@@ -1137,11 +1165,11 @@ def commit(project_dir: Path | str) -> dict[str, Any]:
     the job for the next fanout.
     """
     from web_ui.evaluations import (
-        TRIAGE_CONFIDENCE_FLOOR,
         append_triage,
         build_triaged,
         chapter_id_from_chunk_id,
         load_all_triage_by_chunk,
+        triage_floor_for,
     )
 
     project_dir = Path(project_dir)
@@ -1150,6 +1178,11 @@ def commit(project_dir: Path | str) -> dict[str, Any]:
         return _error(error, _COMMIT_SCHEMA)
 
     model = manifest.get("model")
+    # Recorded on every verdict: the floor depends on it, and a Claude model id
+    # does not name it. prepare/fanout write resolve_profile's effort: a level,
+    # or None when the CLI's own default answered.
+    effort = manifest.get("effort") or None
+    floor = triage_floor_for(model, effort)
     run_id = manifest.get("run_id")
     pversion = manifest.get("prompt_version")
     items: dict[str, dict[str, Any]] = manifest["items"]
@@ -1215,12 +1248,13 @@ def commit(project_dir: Path | str) -> dict[str, Any]:
                 model=model,
                 prompt_version=pversion,
                 run_id=run_id,
+                effort=effort,
             )
             written += 1
             has_verdict.add(verdict["id"])
             hides = (
                 verdict["verdict"] == "suppress"
-                and verdict["confidence"] >= TRIAGE_CONFIDENCE_FLOOR
+                and verdict["confidence"] >= floor
             )
             bucket = by_eval.setdefault(eval_name, {"suppressed": 0, "kept": 0})
             if hides:
@@ -1233,7 +1267,7 @@ def commit(project_dir: Path | str) -> dict[str, Any]:
 
     report_path = triage_dir(project_dir) / REPORT_FILENAME
     report_path.write_text(
-        render_report(project_dir, manifest, decided, TRIAGE_CONFIDENCE_FLOOR),
+        render_report(project_dir, manifest, decided, floor),
         encoding="utf-8",
     )
 
@@ -1264,7 +1298,7 @@ def commit(project_dir: Path | str) -> dict[str, Any]:
         "stamped": stamped,
         "suppressed": suppressed,
         "kept": kept,
-        "floor": TRIAGE_CONFIDENCE_FLOOR,
+        "floor": floor,
         "by_eval": by_eval,
         "failed": failed,
         "missing": missing,

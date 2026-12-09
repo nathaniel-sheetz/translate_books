@@ -101,6 +101,38 @@ TRIAGE_VERDICTS = frozenset({"suppress", "keep"})
 #: replay number attached.
 TRIAGE_CONFIDENCE_FLOOR = 0.85
 
+#: Floors for models calibrated apart from the one above, keyed on the
+#: ``(model, effort)`` a verdict records. ``TRIAGE_CONFIDENCE_FLOOR`` was swept
+#: on Grok 4.6 and stays the floor for every model not listed here, so Grok's
+#: verdicts keep it untouched.
+#:
+#: Sonnet 5.5 at medium is the Claude backup (2026-12-08,
+#: ``docs/design/claude-triage-calibration.md``): 0.92 is the lowest floor at
+#: which it hid no real defect on the calibration findings Grok also judged. It
+#: removes about 63% of the noise Grok@0.85 removes there -- a backup for when
+#: Cursor is out of usage, not a replacement.
+TRIAGE_MODEL_FLOORS: dict[tuple[str, str], float] = {
+    ("claude-sonnet-5-5", "medium"): 0.92,
+}
+
+
+def triage_floor_for(model: Optional[str], effort: Optional[str] = None) -> float:
+    """The confidence floor a verdict from ``model`` at ``effort`` is held to.
+
+    A listed model at an effort nobody swept, or with no effort recorded (every
+    verdict written before effort was), gets the *highest* floor listed for that
+    model rather than the corpus default: the calibration says nothing about the
+    other effort, and a higher floor only lets more noise through. A model not
+    listed at all gets ``TRIAGE_CONFIDENCE_FLOOR``.
+    """
+    if not model:
+        return TRIAGE_CONFIDENCE_FLOOR
+    exact = TRIAGE_MODEL_FLOORS.get((model, effort or ""))
+    if exact is not None:
+        return exact
+    same_model = [f for (m, _), f in TRIAGE_MODEL_FLOORS.items() if m == model]
+    return max(same_model) if same_model else TRIAGE_CONFIDENCE_FLOOR
+
 # What a mark means to a reader, as opposed to what it means to evaluator
 # tuning. `resolved` is the only one that says the *book* changed, and reading
 # "fixed" off a card is the point of showing marked findings at all; the other
@@ -376,7 +408,7 @@ def triage_mark(
 
 
 def triage_hides(
-    record: Optional[dict[str, Any]], *, floor: float = TRIAGE_CONFIDENCE_FLOOR
+    record: Optional[dict[str, Any]], *, floor: Optional[float] = None
 ) -> bool:
     """Whether one triage record actually suppresses the finding it names.
 
@@ -385,11 +417,15 @@ def triage_hides(
     holds; both go through here so a card can never label a finding
     ``auto_suppressed`` that the review list still shows.
 
-    Only ``suppress`` at or above ``floor`` hides anything. A malformed
-    confidence is not a licence to hide a finding.
+    Only ``suppress`` at or above the floor hides anything. With no ``floor``
+    given, the floor is the record's own: :func:`triage_floor_for` its
+    ``model`` and ``effort``. A malformed confidence is not a licence to hide a
+    finding.
     """
     if not record or record.get("verdict") != "suppress":
         return False
+    if floor is None:
+        floor = triage_floor_for(record.get("model"), record.get("effort"))
     try:
         return float(record.get("confidence") or 0.0) >= floor
     except (TypeError, ValueError):
@@ -401,7 +437,7 @@ def is_triaged(
     eval_name: str,
     issue: Optional[dict[str, Any]],
     *,
-    floor: float = TRIAGE_CONFIDENCE_FLOOR,
+    floor: Optional[float] = None,
 ) -> bool:
     """True if a machine verdict suppresses this finding.
 
@@ -411,7 +447,8 @@ def is_triaged(
     a model's judgment about one finding — so it is the only one carrying a
     confidence, and the only one with a floor under it.
 
-    Only ``suppress`` at or above ``floor`` hides anything. A ``keep``, and a
+    Only ``suppress`` at or above the floor hides anything -- ``floor`` if given,
+    else the verdict's own model's (:func:`triage_floor_for`). A ``keep``, and a
     ``suppress`` the model was not sure enough about, both leave the finding live
     for the human.
 
@@ -1356,6 +1393,7 @@ def append_triage(
     prompt_version: Optional[str] = None,
     run_id: Optional[str] = None,
     carried_from: Optional[str] = None,
+    effort: Optional[str] = None,
 ) -> Path:
     """Append one machine-triage verdict to ``_triage.jsonl``.
 
@@ -1396,6 +1434,11 @@ def append_triage(
         "prompt_version": prompt_version,
         "run_id": run_id,
     }
+    # Recorded because a Claude model id does not name its effort, and the
+    # floor this verdict is held to depends on both (triage_floor_for). Left off
+    # when unknown, so older-shaped records stay byte-identical.
+    if effort:
+        record["effort"] = effort
     if carried_from:
         record["carried_from"] = carried_from
 
@@ -2260,6 +2303,7 @@ def _carry_marks_forward(
                     rule_id=record.get("rule_id"),
                     model=record.get("model"),
                     prompt_version=record.get("prompt_version"),
+                    effort=record.get("effort"),
                     run_id=record.get("run_id"),
                     carried_from=old_k[1],
                 )

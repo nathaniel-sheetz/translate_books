@@ -33,10 +33,18 @@ skips every finding a human has already marked, a fresh wave and the labelled
 corpus begin with zero overlap, so the sweep stays structural until some of the
 triaged set has been marked.
 
+**One model at a time.** Each model has its own floor
+(``web_ui.evaluations.triage_floor_for``): Grok 4.6 holds
+``TRIAGE_CONFIDENCE_FLOOR``, the Claude backup its own. A sweep over verdicts
+from two models answers for neither, so ``--model`` (and ``--effort``) score one
+model's verdicts alone, against that model's current floor. Without them every
+verdict is scored, and the per-model counts are printed so a mixed sweep says so.
+
 Costs nothing to run: it reads verdicts already on disk and calls no model.
 
 Usage:
     python scripts/replay_triage.py --exam
+    python scripts/replay_triage.py --exam --model claude-sonnet-5-5 --effort medium
     python scripts/replay_triage.py --project fabre2
     python scripts/replay_triage.py --exam --out report.json
 """
@@ -62,6 +70,7 @@ from web_ui.evaluations import (  # noqa: E402
     build_triaged,
     load_all_feedback_by_chunk,
     load_all_triage_by_chunk,
+    triage_floor_for,
 )
 
 #: The frozen holdout. Never tune on these; see the module docstring.
@@ -81,7 +90,7 @@ REAL = "resolved"
 NOISE = "false_positive"
 
 #: Floors to report. Fine-grained near the top, where the answer lives.
-_FLOORS = (0.50, 0.60, 0.70, 0.75, 0.80, 0.85, 0.90, 0.95, 0.99)
+_FLOORS = (0.50, 0.60, 0.70, 0.75, 0.80, 0.85, 0.90, 0.92, 0.95, 0.99)
 
 
 def marked_findings(project_dir: Path) -> dict[tuple[str, str, str], str]:
@@ -127,10 +136,42 @@ def triage_verdicts(project_dir: Path) -> dict[tuple[str, str, str], dict[str, A
     return out
 
 
-def score_project(project_dir: Path) -> dict[str, Any]:
-    """Join one book's verdicts onto its labels and tally them per floor."""
+def _model_of(record: dict[str, Any]) -> str:
+    """``model`` or ``model@effort``: the key a verdict's floor is looked up on."""
+    model = record.get("model") or "(none)"
+    return f"{model}@{record['effort']}" if record.get("effort") else model
+
+
+def score_project(
+    project_dir: Path,
+    *,
+    model: Optional[str] = None,
+    effort: Optional[str] = None,
+) -> dict[str, Any]:
+    """Join one book's verdicts onto its labels and tally them per floor.
+
+    ``model`` / ``effort`` keep only verdicts that recorded exactly that model
+    (and effort), and drop the labels another model's verdict covers, so the
+    counts and the "removes X of N" denominator describe that model alone. A
+    label no model triaged stays, as "labelled, not triaged", either way.
+    ``by_model`` counts the verdicts kept, per model.
+    """
     labels = marked_findings(project_dir)
     verdicts = triage_verdicts(project_dir)
+    if model or effort:
+        kept = {
+            k: v for k, v in verdicts.items()
+            if (not model or v.get("model") == model)
+            and (not effort or v.get("effort") == effort)
+        }
+        other = verdicts.keys() - kept.keys()
+        labels = {k: lbl for k, lbl in labels.items() if k not in other}
+        verdicts = kept
+    by_model: dict[str, int] = {}
+    floors: set[float] = set()
+    for v in verdicts.values():
+        by_model[_model_of(v)] = by_model.get(_model_of(v), 0) + 1
+        floors.add(triage_floor_for(v.get("model"), v.get("effort")))
 
     joined = [
         (label, verdicts[identity])
@@ -164,6 +205,8 @@ def score_project(project_dir: Path) -> dict[str, Any]:
         # exactly like a sweep that proved the floor safe.
         "scored_real": sum(1 for label, _ in joined if label == REAL),
         "unscored_labels": len(labels) - len(joined),
+        "by_model": by_model,
+        "floors": sorted(floors),
         "per_floor": per_floor,
     }
 
@@ -174,6 +217,11 @@ def _totals(reports: list[dict[str, Any]]) -> dict[str, Any]:
         for key in ("labelled", "real", "noise", "triaged", "scored",
                     "scored_real", "unscored_labels")
     }
+    total["floors"] = sorted({f for r in reports for f in r.get("floors", [])})
+    total["by_model"] = {}
+    for r in reports:
+        for m, n in r.get("by_model", {}).items():
+            total["by_model"][m] = total["by_model"].get(m, 0) + n
     total["per_floor"] = {
         f"{floor:.2f}": {
             "lost": sum(r["per_floor"][f"{floor:.2f}"]["lost"] for r in reports),
@@ -214,8 +262,18 @@ def main() -> int:
                         help="Project slug to leave out (repeatable)")
     parser.add_argument("--exam", action="store_true",
                         help=f"also exclude the exam books: {', '.join(EXAM_BOOKS)}")
+    parser.add_argument("--model", help="score only verdicts from this model id "
+                        "(e.g. claude-sonnet-5-5), against its own floor")
+    parser.add_argument("--effort", help="with --model: only verdicts recorded at this effort")
     parser.add_argument("--out", help="Write the full report as JSON to this path")
     args = parser.parse_args()
+    if args.effort and not args.model:
+        parser.error("--effort needs --model: an effort means nothing across models")
+    # The floor the sweep is compared with: the selected model's own, or the
+    # corpus default when every model is scored together.
+    current = triage_floor_for(args.model, args.effort) if args.model else TRIAGE_CONFIDENCE_FLOOR
+    floor_name = (f"the floor for {args.model}" + (f"@{args.effort}" if args.effort else "")
+                  if args.model else "TRIAGE_CONFIDENCE_FLOOR")
 
     excluded = set(args.exclude_project)
     if args.exam:
@@ -227,7 +285,7 @@ def main() -> int:
         projects = [p for p in projects if p.name in wanted]
     projects = [p for p in projects if p.name not in excluded]
 
-    reports = [score_project(p) for p in projects]
+    reports = [score_project(p, model=args.model, effort=args.effort) for p in projects]
     reports = [r for r in reports if r["labelled"] or r["triaged"]]
     if not reports:
         print("No labelled or triaged coded findings in the selected books.")
@@ -247,6 +305,12 @@ def main() -> int:
     print(f"  joined (scoreable):    {total['scored']} "
           f"({total['scored_real']} resolved — the veto's evidence)")
     print(f"  labelled, not triaged: {total['unscored_labels']}")
+    models = ", ".join(f"{m} {n}" for m, n in sorted(total["by_model"].items()))
+    print(f"  verdicts by model:     {models or '-'}")
+    if len(total["floors"]) > 1 and not args.model:
+        held = ", ".join(f"{f:.2f}" for f in total["floors"])
+        print(f"  ! Verdicts held to different floors ({held}) are scored together.")
+        print("    Re-run with --model to read one model's sweep.")
 
     print()
     print("=== floor sweep ===")
@@ -270,7 +334,7 @@ def main() -> int:
     recommended = recommended_floor(total)
     if recommended is None and not total["scored_real"]:
         print("  No floor is recommended — there is no evidence to choose one on.")
-        print(f"  TRIAGE_CONFIDENCE_FLOOR stays at {TRIAGE_CONFIDENCE_FLOOR:.2f}. Mark some")
+        print(f"  {floor_name} stays at {current:.2f}. Mark some")
         print("  of the triaged findings on the recommendations screen, then re-run.")
     elif recommended is None:
         print("  No floor loses zero real defects. Do not ship suppression:")
@@ -279,8 +343,8 @@ def main() -> int:
         row = total["per_floor"][recommended]
         print(f"  Lowest floor losing no real defect: {recommended} "
               f"(removes {row['removed']} of {total['noise']} false positives)")
-        print(f"  TRIAGE_CONFIDENCE_FLOOR is currently {TRIAGE_CONFIDENCE_FLOOR:.2f}")
-        if float(recommended) > TRIAGE_CONFIDENCE_FLOOR:
+        print(f"  {floor_name} is currently {current:.2f}")
+        if float(recommended) > current:
             print("  ! The current floor is BELOW the safe one — it would lose a real defect.")
 
     print()
@@ -293,7 +357,7 @@ def main() -> int:
         Path(args.out).write_text(
             json.dumps(
                 {"total": total, "recommended_floor": recommended,
-                 "current_floor": TRIAGE_CONFIDENCE_FLOOR,
+                 "current_floor": current, "model": args.model, "effort": args.effort,
                  "excluded": sorted(excluded), "projects": reports},
                 ensure_ascii=False, indent=2,
             ),

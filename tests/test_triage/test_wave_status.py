@@ -111,14 +111,26 @@ def test_the_house_default_is_the_calibrated_model():
 
 
 def test_a_cli_with_no_calibrated_model_pins_nothing():
-    """Claude has never been through ``replay_triage.py --exam``.
+    """Codex has never been calibrated for triage.
 
-    Naming a model here would assert a calibration that does not exist, so the
+    Naming a model there would assert a calibration that does not exist, so the
     rung is absent and the CLI's own default answers — which ``status`` then
     reports as a mismatch rather than hiding.
     """
-    assert tp.DEFAULT_TRIAGE_MODEL["claude"] is None
-    assert tp._resolve_triage_model({}, "claude", None) == (None, "unpinned")
+    assert tp.DEFAULT_TRIAGE_MODEL.get("codex") is None
+    assert tp._resolve_triage_model({}, "codex", None) == (None, "unpinned")
+
+
+def test_the_claude_row_is_the_calibrated_backup():
+    """Sonnet 5.5 at medium, calibrated 2026-12-08 with a floor of its own.
+
+    The model id alone does not say the effort, so the effort it was swept at is
+    pinned beside it; the CLI default stays Cursor because Sonnet did not match
+    Grok.
+    """
+    assert tp._resolve_triage_model({}, "claude", None) == ("claude-sonnet-5-5", "repo-default")
+    assert tp.CALIBRATED_TRIAGE_EFFORT["claude"] == "medium"
+    assert tp.DEFAULT_TRIAGE_CLI == "cursor"
 
 
 def test_nothing_pinning_it_is_not_spelled_the_same_as_a_flag():
@@ -128,8 +140,8 @@ def test_nothing_pinning_it_is_not_spelled_the_same_as_a_flag():
     run where nothing had chosen the model — which reads as a pin that is not
     there, on the one screen whose job is to say whether the floor applies.
     """
-    assert tp._resolve_triage_model({}, "claude", "typed-by-hand")[1] == "cli"
-    assert tp._resolve_triage_model({}, "claude", None)[1] == "unpinned"
+    assert tp._resolve_triage_model({}, "codex", "typed-by-hand")[1] == "cli"
+    assert tp._resolve_triage_model({}, "codex", None)[1] == "unpinned"
 
 
 @pytest.mark.parametrize("value", ["", "   ", None, 17])
@@ -257,20 +269,38 @@ def test_a_cli_flag_still_wins_at_prepare(book: Path):
     assert out["effective"]["cli_source"] == "cli"
 
 
-def test_unpinning_the_cli_costs_the_calibrated_model(book: Path):
+def test_unpinning_the_cli_lands_on_the_claude_backup(book: Path):
     """What ``triage_headless_cli`` buys, and what it costs, in one place.
 
-    The escape hatch works — the book's own key answers again — and ``status``
-    says plainly that nothing on that family was ever calibrated, rather than
-    printing a model and going quiet.
+    The escape hatch works — the book's own key answers again — and on Claude
+    that is the backup pair: Sonnet at medium, held to its own, higher floor.
     """
     cfg = {tp.CLI_CONFIG_KEY: "auto", "headless_cli": "claude"}
     out = tp.status(book, check_cli=False, cfg=cfg)
 
     assert out["effective"]["cli"] == "claude"
     assert out["effective"]["cli_source"] == "config"
-    assert out["model_source"] == "unpinned"
-    assert out["calibrated_model"] is None
+    assert out["model_source"] == "repo-default"
+    assert out["calibrated_model"] == "claude-sonnet-5-5"
+    assert out["calibrated_effort"] == "medium"
+    assert out["effective"]["effort"] == "medium"
+    assert out["floor"] == 0.92
+
+
+def test_status_flags_the_backup_at_an_effort_nobody_swept(book: Path):
+    """A Claude id does not name its effort, so a mismatch has to be said."""
+    out = tp.status(book, cli="claude", effort="high", check_cli=False)
+    assert out["calibrated_effort"] == "medium"
+    assert out["floor"] == 0.92
+    assert "not the calibrated medium" in out["instructions"]
+
+
+def test_status_keeps_grok_on_the_corpus_floor(book: Path):
+    from web_ui.evaluations import TRIAGE_CONFIDENCE_FLOOR
+
+    out = tp.status(book, cli="cursor", check_cli=False)
+    assert out["floor"] == TRIAGE_CONFIDENCE_FLOOR
+    assert out["calibrated_effort"] is None
 
 
 def test_the_cli_pin_is_not_swapped_for_a_missing_binary(book: Path, monkeypatch):
@@ -396,11 +426,11 @@ def test_prepare_stamps_a_stable_code_for_a_clean_scope(tmp_path: Path):
 
 
 def test_status_reports_an_unpinned_run_as_unpinned(book: Path):
-    out = tp.status(book, cli="claude", check_cli=False)
+    out = tp.status(book, cli="codex", check_cli=False)
     assert out["model_source"] == "unpinned"
     assert out["calibrated_model"] is None
     # resolve_profile still says which of its own defaults answered.
-    assert out["effective"]["worker_model_source"] == "default:claude"
+    assert out["effective"]["worker_model_source"] != "repo-default"
 
 
 def test_status_reports_the_model_and_what_it_was_calibrated_against(book: Path):
@@ -477,3 +507,11 @@ def test_the_schema_documents_every_key_status_returns(book: Path):
     documented = set(out["_schema"])
     returned = set(out) - {"_schema"}
     assert returned <= documented, returned - documented
+
+
+def test_status_names_the_cli_default_effort_in_words(book: Path):
+    """An unset effort is the CLI's own default, not the string "None"."""
+    out = tp.status(book, cli="claude", effort="default", check_cli=False)
+    assert out["effective"]["effort"] is None
+    assert "Effort the CLI's own default is not the calibrated medium" in out["instructions"]
+    assert "None" not in out["instructions"]

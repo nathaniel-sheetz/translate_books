@@ -163,3 +163,83 @@ def test_a_clean_sweep_recommends_the_lowest_clean_floor(project: Path):
     total = _totals([score_project(project)])
     assert total["scored_real"] == 1
     assert recommended_floor(total) == "0.50"
+
+
+# --- one model at a time -----------------------------------------------------
+
+SONNET = "claude-sonnet-5-5"
+
+
+def _verdict_by(
+    proj: Path, chunk_id: str, key: str, *, model: str, effort: str | None = None,
+    verdict: str = "suppress", confidence: float = 0.95,
+) -> None:
+    append_triage(
+        proj, chunk_id,
+        eval_name="dictionary", issue_index=0, verdict=verdict, key=key,
+        confidence=confidence, reason="a proper noun", model=model, effort=effort,
+    )
+
+
+@pytest.fixture
+def mixed(project: Path) -> Path:
+    """Three labelled findings: one Grok triaged, one Sonnet did, one nobody did."""
+    _mark(project, CHUNK_A, "false_positive", key="grok-key")
+    _verdict_by(project, CHUNK_A, "grok-key", model="grok-4.6")
+    _mark(project, CHUNK_A, "resolved", key="sonnet-key")
+    _verdict_by(project, CHUNK_A, "sonnet-key", model=SONNET, effort="medium",
+                verdict="keep", confidence=0.80)
+    _mark(project, CHUNK_B, "false_positive", key="nobody-key")
+    return project
+
+
+def test_a_model_filter_drops_the_labels_another_model_triaged(mixed: Path):
+    """Grok's finding is not Sonnet's to count, as scored or as unscored."""
+    report = score_project(mixed, model=SONNET)
+    assert report["labelled"] == 2
+    assert report["real"] == 1 and report["noise"] == 1
+    assert report["scored"] == 1
+    assert report["unscored_labels"] == 1, "the untriaged label still counts"
+    assert report["by_model"] == {f"{SONNET}@medium": 1}
+    assert report["floors"] == [0.92]
+
+
+def test_unfiltered_reports_every_model_and_both_floors(mixed: Path):
+    report = score_project(mixed)
+    assert report["labelled"] == 3 and report["scored"] == 2
+    assert report["by_model"] == {"grok-4.6": 1, f"{SONNET}@medium": 1}
+    assert report["floors"] == [0.85, 0.92]
+
+
+def test_totals_sum_models_and_merge_floors(mixed: Path, tmp_path: Path):
+    other = tmp_path / "another-book"
+    (other / "evaluations").mkdir(parents=True)
+    _mark(other, CHUNK_A, "resolved", key="k")
+    _verdict_by(other, CHUNK_A, "k", model="grok-4.6")
+
+    total = _totals([score_project(mixed), score_project(other)])
+    assert total["by_model"] == {"grok-4.6": 2, f"{SONNET}@medium": 1}
+    assert total["floors"] == [0.85, 0.92]
+
+
+def test_an_effort_filter_drops_the_other_effort_s_labels(project: Path):
+    _mark(project, CHUNK_A, "false_positive", key="medium-key")
+    _verdict_by(project, CHUNK_A, "medium-key", model=SONNET, effort="medium")
+    _mark(project, CHUNK_A, "resolved", key="high-key")
+    _verdict_by(project, CHUNK_A, "high-key", model=SONNET, effort="high")
+
+    report = score_project(project, model=SONNET, effort="medium")
+    assert report["triaged"] == 1
+    assert report["labelled"] == 1 and report["noise"] == 1 and report["real"] == 0
+    assert report["by_model"] == {f"{SONNET}@medium": 1}
+
+
+def test_effort_without_a_model_is_refused(monkeypatch, capsys):
+    """An effort filtered across every model would be scored against Grok's floor."""
+    from scripts import replay_triage
+
+    monkeypatch.setattr(sys, "argv", ["replay_triage.py", "--effort", "medium"])
+    with pytest.raises(SystemExit) as exc:
+        replay_triage.main()
+    assert exc.value.code == 2
+    assert "--effort needs --model" in capsys.readouterr().err
