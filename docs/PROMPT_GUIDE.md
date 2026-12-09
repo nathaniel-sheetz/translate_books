@@ -71,6 +71,7 @@ The overridable prompts, exactly as listed in `.gitignore`:
 | `prompts/kdp_description_examples.md` | `kdp_description_examples.example.md` | The Amazon descriptions the `kdp-publish` drafting step imitates, annotated |
 | `prompts/book_metadata_guide.md` | `book_metadata_guide.example.md` | The voice, the writing rules and the model texts the `book-metadata` skill follows when it drafts a book's copyright page, description, site texts and «Sobre este libro» |
 | `prompts/quotation_judge_examples.json` | `quotation_judge_examples.example.json` | The worked cards the `quotation-pass` judge wave reads before ruling on proposed NBLA edits |
+| `prompts/harness_defaults.json` | `harness_defaults.example.json` | How much of a translate-harness run proceeds unasked: the backend, worker and review models, the sample size, and which gates pass on their own. The shipped default asks at every gate; `harness_defaults.semi-auto.example.json` is the recipe for about six pauses per book (`.claude/skills/translate-harness/references/defaults.md`) |
 
 Every other prompt in `prompts/` is tracked directly — edit it in place and the change is
 a normal commit.

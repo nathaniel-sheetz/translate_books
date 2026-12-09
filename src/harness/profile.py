@@ -119,9 +119,49 @@ EFFORT_NONE = "none"                  # nothing carries it; say so out loud
 # and switching families behind it would score verdicts against a floor nobody
 # measured for the model that produced them. Failing closed at the launcher, whose
 # message names the fix, is the lesser harm.
+# `review-config` is the book's `review_headless_cli`: the CLI its judge and
+# book-review waves were set to run on (usually from the harness defaults file),
+# a decision like any other pin.
 _DECIDED_CLI_SOURCES = frozenset({
     "cli", "config", "manifest", "automation.default_cli", "repo-default",
+    "review-config",
 })
+
+#: Wave types that read the book's review pins (``review_headless_cli`` /
+#: ``review_worker_model``) before the translate-side ``headless_cli``. The
+#: judges and the book-review synthesis are one review stack: the operator
+#: picks one family and model for it, separately from the prose backend.
+REVIEW_COMMANDS = frozenset({"judges", "book_review"})
+REVIEW_CLI_KEY = "review_headless_cli"
+REVIEW_MODEL_KEY = "review_worker_model"
+REVIEW_CONCURRENCY_KEY = "review_concurrency"
+
+
+def review_pins(
+    cfg: Mapping[str, object],
+    cli: str | None,
+    cli_source: str,
+    worker_model: str | None,
+    worker_model_source: str,
+) -> tuple[str | None, str, str | None, str]:
+    """Fill an unset ``--cli`` / ``--worker-model`` from the book's review pins.
+
+    A flag always wins. The pinned model is applied only when a review CLI is
+    pinned and the wave runs on it, so an explicit ``--cli claude`` never
+    inherits a Cursor model id, and neither does a book whose review CLI is
+    ``auto`` or unset.
+    """
+    pinned_cli = str(cfg.get(REVIEW_CLI_KEY) or "").strip().lower()
+    if pinned_cli not in hstate.HEADLESS_CLIS:
+        pinned_cli = ""
+    if not (cli or "").strip() and pinned_cli:
+        cli, cli_source = pinned_cli, "review-config"
+    if not (worker_model or "").strip():
+        model = str(cfg.get(REVIEW_MODEL_KEY) or "").strip()
+        running = (cli or "").strip().lower()
+        if model and pinned_cli and running == pinned_cli:
+            worker_model, worker_model_source = model, "review-config"
+    return cli, cli_source, worker_model, worker_model_source
 
 
 def _is_guessed_cli(cli_source: str) -> bool:
@@ -333,6 +373,11 @@ def resolve_profile(
         usage_log = usage_log_for(project_dir, command)
     else:
         usage_log = Path(usage_log)
+
+    if command in REVIEW_COMMANDS:
+        cli, cli_source, worker_model, worker_model_source = review_pins(
+            cfg, cli, cli_source, worker_model, worker_model_source
+        )
 
     warnings: list[str] = []
     host = detect_host(env)

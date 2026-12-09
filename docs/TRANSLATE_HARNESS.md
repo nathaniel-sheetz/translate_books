@@ -133,9 +133,23 @@ stamped.
   Run them freely to see what a translation would cost.
 - **`translate` fails closed without `--yes`.** The agent runs the estimate first, shows
   it to you, and only passes `--yes` after you approve in a separate turn.
-- **Approvals never cascade.** Approving the style guide or the glossary does not
-  authorize translation. There is exactly one paid step, and it needs its own fresh
-  approval every time.
+- **Approvals cascade only where your defaults file says so.** With the manual defaults
+  (the fallback), approving the style guide or the glossary does not authorize
+  translation. There is exactly one paid step, and it needs its own fresh approval
+  every time; no defaults key changes that.
+- **The defaults file sets how many gates a book has.** `prompts/harness_defaults.json`
+  (gitignored; without it, `prompts/harness_defaults.example.json`, which asks at
+  every gate) pins the backend, worker model, the review stack's CLI/model/width and the
+  sample size, and lets the agent pass the gates that only ever got "go". Copy
+  `prompts/harness_defaults.semi-auto.example.json` for a run with about six pauses:
+  the decision sheet, the address map, the style guide, the glossary (whose approval
+  also starts the sample), the sample's review board (which also approves the rest),
+  and the final board. `harness.py defaults --project <slug>` prints the decision sheet;
+  `--apply [--set section.key=value ...]` pins it on the book as `defaults_applied`, after
+  which editing the file no longer changes that book. The approvals of the address map,
+  style guide and glossary, the review board, the gate before the rest of the book, any
+  metered spend, a redo and a hand edit can never be configured away. The keys are
+  documented in `.claude/skills/translate-harness/references/defaults.md`.
 - **`retranslate` without `--yes` is a preview.** It prints what it *would* clear and
   changes nothing.
 
@@ -269,12 +283,14 @@ machine label `applied`, never `resolved`. Neither verb needs the web UI to be r
 | `runs` | Summarize a run from `logs/harness_runs.jsonl`: command timeline, beats, outcomes |
 | `log-event` | Append a conversational beat the CLI cannot see (approvals, friction) |
 | `config-set` | Persist a once-per-book decision |
+| `defaults` | Print the decision sheet from the harness defaults file (writes nothing); `--apply [--set section.key=value ...] [--reset]` pins it on the book as `defaults_applied` |
 
 `config-set --key` accepts exactly: `backend`, `footnotes_decision`, `headless_cli`,
 `always_include_dialogue`, `always_include_image_instructions`, `headless_extra_flags`,
 `headless_prompt_cache`, `triage_headless_cli`, `triage_worker_model`,
 `triage_after_coded`, `image_model`, `book_review_canary`,
-`book_review_after_translate`, and the thirteen `headless_effort_*` keys (`translate`,
+`book_review_after_translate`, `review_headless_cli`, `review_worker_model`,
+`review_concurrency`, and the thirteen `headless_effort_*` keys (`translate`,
 `judges`, `annotations`, `footnotes`, `footnote_scan`, `triage`, `decisions_scan`,
 `decisions_consolidate`, `book_review`, `quotations_scan`, `quotations_map`,
 `quotations_judge`, `archaisms_guided`).
@@ -290,6 +306,14 @@ dashboard chains a triage wave onto a deterministic rerun.
 decide whether `status` routes the book to the book review: once after the first
 translate wave, and again before footnotes and the EPUB when new translations have
 landed since the last review (see [`BOOK_REVIEW.md`](BOOK_REVIEW.md)).
+
+The three `review_*` keys pin the review stack, separately from the prose backend.
+The judge sweep (book-review and judge-review) and the book-review synthesis run on
+`review_headless_cli` and `review_worker_model` when no `--cli` / `--worker-model` is
+passed; the model applies only when the wave runs on the pinned review CLI. The
+book-review sweep (not judge-review's own fan-outs) runs `review_concurrency` wide when no `--concurrency` is passed (the estimate reports
+`concurrency_source: "config"`). `harness defaults --apply` writes all three from the
+defaults file's `review` block.
 
 `image_model` belongs to the image pass: the Codex model `image_pass.py generate` runs
 a job on when neither the job nor `--model` names one (see

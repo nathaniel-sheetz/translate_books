@@ -20,7 +20,9 @@ hand. Both skip the audit row, the snapshot and the realign.
 ## Steps
 
 1. **Show the user each pair first**: the English, then old → new. Get approval. An edit
-   is a content decision like any other.
+   is a content decision like any other. While the defaults file is carrying the run between
+   gates, don't stop for it: list the pairs under **Needs your OK** at the next gate, and make
+   the edit only after that gate approves it by name (`references/defaults.md`).
 2. **Write the edits file with the Write tool.** Don't use a heredoc or an inline shell
    string: Spanish punctuation and quotes break shell quoting. Put it in the scratchpad.
    ```json

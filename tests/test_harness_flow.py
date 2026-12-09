@@ -75,6 +75,51 @@ def test_setup_runs_ingest_split_and_persists_config(tmp_path: Path):
     assert (proj / ".harness" / "config.json").exists()
 
 
+def test_a_new_book_takes_its_language_from_the_harness_defaults(tmp_path: Path, monkeypatch):
+    """Only a brand-new book, only when no flag names one; a re-run keeps the book's."""
+    import json
+
+    from src.harness import defaults as hd
+
+    user = tmp_path / "harness_defaults.json"
+    user.write_text(json.dumps({"version": 1, "language": {
+        "target_language": "Portuguese", "locale": "br"}}), encoding="utf-8")
+    monkeypatch.setattr(hd, "DEFAULTS_FILE", user)
+    proj = tmp_path / "newbook"
+    proj.mkdir()
+    (proj / "source.txt").write_text(FIXTURE_SOURCE, encoding="utf-8")
+
+    flow.setup(str(proj), url="", locale="pt", title="The Book")
+    cfg = state.load_config(proj)
+    assert (cfg["target_language"], cfg["locale"]) == ("Portuguese", "pt")
+
+    user.write_text(json.dumps({"version": 1, "language": {
+        "target_language": "French", "locale": "fr"}}), encoding="utf-8")
+    flow.setup(str(proj), url="", title="The Book")
+    cfg = state.load_config(proj)
+    assert (cfg["target_language"], cfg["locale"]) == ("Portuguese", "pt")
+
+
+def test_setup_refuses_a_broken_harness_defaults_file(tmp_path: Path, monkeypatch):
+    """A broken file must not silently seed a new book as Spanish/mx."""
+    from src.harness import defaults as hd
+    from src.harness_guard import HarnessValidationError
+
+    user = tmp_path / "harness_defaults.json"
+    user.write_text('{"version": 1, "flow": {"synthesis": "maybe"}}', encoding="utf-8")
+    monkeypatch.setattr(hd, "DEFAULTS_FILE", user)
+    proj = tmp_path / "newbook"
+    proj.mkdir()
+    (proj / "source.txt").write_text(FIXTURE_SOURCE, encoding="utf-8")
+
+    with pytest.raises(HarnessValidationError, match="flow.synthesis"):
+        flow.setup(str(proj), url="", title="The Book")
+    assert not state.config_path(proj).exists()
+    # Both flags given: the file is not needed, so setup proceeds.
+    flow.setup(str(proj), url="", target_language="Spanish", locale="mx", title="The Book")
+    assert state.load_config(proj)["target_language"] == "Spanish"
+
+
 def test_setup_again_keeps_the_image_ledger(tmp_path: Path):
     """A re-run wipes drafts and prompts, not the only record of which files in
     images/ are replacements."""

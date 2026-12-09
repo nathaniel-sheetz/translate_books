@@ -1,0 +1,42 @@
+{
+  "_about": "Semi-auto mode: about six pauses per book. Gate 0 (this sheet + setup's questions), the address map, the style guide, the glossary (whose approval also starts the sample), the sample's review board (plus the go-ahead for the rest), and the final review board. Everything else runs on these values; close calls, proposed hand edits and redos wait for the next gate, and a real problem still stops the run. Copy to prompts/harness_defaults.json to use it. See .claude/skills/translate-harness/references/defaults.md.",
+  "version": 1,
+  "language": {
+    "target_language": "Spanish",
+    "locale": "mx"
+  },
+  "translate": {
+    "backend": "headless",
+    "headless_cli": "claude",
+    "worker_model": "claude-sonnet-5-5",
+    "worker_thinking": false,
+    "effort": "high",
+    "parallelism": "chapter",
+    "window": 3,
+    "batch_size": 3
+  },
+  "review": {
+    "_about": "Model ids for Cursor come from `cursor-agent models`, copied verbatim.",
+    "headless_cli": "cursor",
+    "worker_model": "grok-4.7-medium",
+    "concurrency": 5
+  },
+  "flow": {
+    "_about": "address_map: build it without offering when the book has dialogue. address_register: draft the map against the prefilled register. style_questions: write the recommended G1/G2 answers and show them at the G3 approval. sample_size: 'recommended' is 10-20% of the chapters; a spec like '1-4' fixes it. The book reviews run their judge and synthesis waves without a consent stop while the estimate is inside `limits`.",
+    "address_map": "build_if_dialogue",
+    "address_register": "accept_prefilled",
+    "style_questions": "accept_recommended",
+    "sample_size": "recommended",
+    "glossary_approval_starts_sample": true,
+    "book_review_after_sample": "auto",
+    "book_review_after_full": "auto",
+    "synthesis": "auto",
+    "footnotes_translate": "auto",
+    "epub_after_final_review": "auto"
+  },
+  "limits": {
+    "_about": "Above either, an automatic wave stops and asks instead.",
+    "max_auto_jobs": 150,
+    "max_auto_wall_minutes": 120
+  }
+}

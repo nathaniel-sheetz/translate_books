@@ -45,6 +45,10 @@ python scripts/harness.py address-map skip --project projects/<slug>
 ```
 Then go to `references/style-guide.md` and ask `forms_of_address` as one of the standard questions.
 
+**When `flow.address_map` is not `ask`** (`status.defaults.flow`): don't offer. With
+`build_if_dialogue`, go straight to 0B-c. With `skip`, run `address-map skip`. Say which in
+one line, and log it as an `auto_decision`.
+
 **0B-c. STOP — ask the ONE register question and WAIT.** Only if they opted in. The map should
 be drafted against the register the user actually wants, so pull that single question forward:
 ```bash
@@ -58,6 +62,12 @@ id is `t_dominates_informal` (the `ú` is dropped by the slug rule).
 
 > Writing only this key now is correct — the style-guide beat rewrites `answers_path` with the
 > full answer set at G1, and will present this question as already-answered for confirmation.
+
+**When `flow.address_register` is `accept_prefilled`:** don't stop. Write the question's
+`prefilled` id to `answers_path` and carry on to 0B-d. If it has no `prefilled` value, pick
+the option the house rules imply (`adult-usted` → the standard tú-family / usted-strangers
+option), draft against it, and list it at 0B-e as a **close call** that names the other
+options.
 
 **0B-d. Draft the map.**
 ```bash
@@ -98,7 +108,9 @@ This validates against the `AddressMap` model and records `address_map_decision:
 returns a `warnings` entry about a missing `style_guide_summary`, add it and re-commit — without
 it the style guide falls back to the single questionnaire answer and this beat informed nothing.
 
-**0B-e. STOP — approval beat.** Present, in this order:
+**0B-e. STOP — approval beat.** This gate always stops, whatever `flow` says. When steps ran
+unasked, add the "what ran / Needs your OK / Close calls" lines from `references/defaults.md`.
+Present, in this order:
 - the committed **pairs** and **global rules**, calling out every `since`/`until` window with
   the chapter it names, since each window now changes what the translator reads there;
 - the **`style_guide_summary`** verbatim, flagged as *"this text goes into the style guide and is

@@ -18,6 +18,10 @@ If you landed here with `backend` unset, do **not** persist `api` yourself — R
 └──────────────────────────────────────────────────────────────────────────┘
 ```
 
+The harness defaults file (`references/defaults.md`) never changes this. No `flow` key folds the
+cost gate into the glossary approval or the board, so on `backend: api` this beat always
+stands as written.
+
 1. You already have the estimate from `references/chunk.md`. To recompute it (still WITHOUT spending):
    ```bash
    python scripts/harness.py cost --project projects/<slug>

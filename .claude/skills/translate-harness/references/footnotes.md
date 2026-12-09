@@ -17,6 +17,11 @@ default `auto`; pass an explicit value only to override). Once the chapters are 
 **STOP and ask the user (its own beat): "Translate the footnotes now?"** — a separate-turn
 go-ahead, never folded into an earlier approval. Notes are few and short.
 
+**When `flow.footnotes_translate` is `auto`** (`status.defaults.flow`) and the backend is
+`headless` or `subagent`, skip this stop. The user approved it at Gate 0. Translate and embed
+once the final board is applied, and report the counts at the end. On `backend: api` this beat
+always asks, because it spends money.
+
 - **Yes** → in a later turn, translate on the resolved backend, then embed. Pick the matching path:
 
   - **API backend** — a metered step (like `references/translate-api.md`): confirm cost in this beat, then

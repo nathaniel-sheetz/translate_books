@@ -95,8 +95,9 @@ _JUDGE_SCHEMA = {
     "pending_pass2_chunks, nothing_to_do}",
     "effective": "the profile the wave runs under (cli, worker_model, effort, ...) with provenance",
     "concurrency": "--estimate only: parallel CLI processes both passes will run (--concurrency, "
-    "default 10)",
-    "concurrency_source": "--estimate only: '--concurrency' or 'default'",
+    "else the book's review_concurrency, else 10)",
+    "concurrency_source": "--estimate only: '--concurrency', 'config' (review_concurrency) or "
+    "'default'",
     "job_timeout_s": "--estimate only: seconds a job may run before it is killed (--job-timeout, "
     "else the CLI's default: 900 on cursor and codex, 1800 on claude)",
     "job_timeout_source": "--estimate only: '--job-timeout' or 'default for <cli>'",

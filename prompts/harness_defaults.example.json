@@ -1,0 +1,41 @@
+{
+  "_about": "Manual mode: the translate-harness asks at every gate, exactly as it did before this file existed. This is what a fresh clone reads when prompts/harness_defaults.json is absent. Copy it (or harness_defaults.semi-auto.example.json) to prompts/harness_defaults.json and change values to make choices once for every book. See .claude/skills/translate-harness/references/defaults.md.",
+  "version": 1,
+  "language": {
+    "target_language": "Spanish",
+    "locale": "mx"
+  },
+  "translate": {
+    "_about": "'ask' = ask at the usual gate (backend, spawn mode, worker thinking, usage).",
+    "backend": "ask",
+    "headless_cli": "ask",
+    "worker_model": "ask",
+    "worker_thinking": "ask",
+    "effort": "ask",
+    "parallelism": "ask",
+    "window": "ask",
+    "batch_size": "ask"
+  },
+  "review": {
+    "_about": "The judge sweep and book-review synthesis. 'ask' = the CLI and model are confirmed at the consent gate.",
+    "headless_cli": "ask",
+    "worker_model": "ask",
+    "concurrency": "ask"
+  },
+  "flow": {
+    "address_map": "ask",
+    "address_register": "ask",
+    "style_questions": "ask",
+    "sample_size": "ask",
+    "glossary_approval_starts_sample": false,
+    "book_review_after_sample": "ask",
+    "book_review_after_full": "ask",
+    "synthesis": "ask",
+    "footnotes_translate": "ask",
+    "epub_after_final_review": "ask"
+  },
+  "limits": {
+    "max_auto_jobs": 150,
+    "max_auto_wall_minutes": 120
+  }
+}

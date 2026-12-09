@@ -50,6 +50,11 @@ into `chunks/*.json`, so changing one later and re-running `translate-prepare` r
 chunks that still need a translation — committed prose is untouched. Do not re-run `setup` to change
 them; `setup` re-splits the book and *that* is destructive.
 
+**When the glossary gate starts the sample** (`flow.glossary_approval_starts_sample`), this step
+runs *before* that gate, as part of preparing it (`references/glossary.md`). Use the suggested
+sizes without asking, and mention the book difficulty and any marked per-chapter spread in the
+gate's "what ran" lines.
+
 **After chunking — hand off to the three-way backend gate.** If `config.backend` is unset, Read
 `references/translate-workers.md` and run **4B-backend** (AskUserQuestion with exactly three
 options: Metered API / Subagent / Headless). Carry the dollar figure into the

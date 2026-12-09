@@ -39,6 +39,12 @@ drift, not a false alarm.)
 
 ## Step 5 — EPUB (translated chapters only)
 
+**When `flow.epub_after_final_review` is `auto`** (`status.defaults.flow`), build without asking
+once the final board is applied (and footnotes embedded). End the run with one message: the
+EPUB path, the included/skipped chapters, and the image-pass / book-metadata / kdp-publish
+pointers below as a single line of next steps. The run stops there; none of those skills
+starts on its own.
+
 > **Images first.** If the book's images need work — lettering on a map still in English, a
 > dirty scan, no cover — run the **`image-pass`** skill before building. It replaces files in
 > `images/` under their original names, so the EPUB picks them up with no other change; an EPUB

@@ -77,6 +77,7 @@ def _house_files_are_the_examples(tmp_path, monkeypatch):
     Proposals are written to a per-test file. Tests that want a different house
     point these at their own files.
     """
+    from src.harness import defaults as harness_defaults
     from src.house import groups, lexicon, proposals
     from src.judges import context
 
@@ -85,6 +86,7 @@ def _house_files_are_the_examples(tmp_path, monkeypatch):
     monkeypatch.setattr(lexicon, "LEXICON_FILE", absent / "house_lexicon.json")
     monkeypatch.setattr(lexicon, "LEGACY_FORCED_FILE", absent / "forced_glossary_terms.json")
     monkeypatch.setattr(groups, "GROUPS_FILE", absent / "book_groups.json")
+    monkeypatch.setattr(harness_defaults, "DEFAULTS_FILE", absent / "harness_defaults.json")
     monkeypatch.setattr(proposals, "PROPOSALS_FILE", tmp_path / "house_rules.proposals.jsonl")
 
 

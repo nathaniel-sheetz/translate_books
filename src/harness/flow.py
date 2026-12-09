@@ -352,6 +352,24 @@ def setup(
         )
     project_dir.mkdir(parents=True, exist_ok=True)
 
+    # A brand-new book takes its language from the operator's harness defaults
+    # when no flag names one (a re-run keeps whatever the book already has).
+    if not state.config_path(project_dir).exists() and (
+        target_language is None or locale is None
+    ):
+        from src.harness import defaults as hdefaults
+
+        try:
+            lang = hdefaults.load_defaults()[0]["language"]
+        except hdefaults.DefaultsError as exc:
+            from src.harness_guard import HarnessValidationError
+
+            raise HarnessValidationError(
+                f"{exc} — fix the file, or pass both --target-language and --locale"
+            ) from None
+        target_language = target_language or lang.get("target_language")
+        locale = locale or lang.get("locale")
+
     # Preserve prior config, override only the keys explicitly provided this run.
     cfg = state.load_config(project_dir)
     for key, value in {
@@ -5188,6 +5206,8 @@ def show_translation(
 # Sentinel: this key accepts free text (whitespace-split into argv by
 # ``state.headless_extra_flags``). Enum keys keep a frozenset of legal values.
 FREE_TEXT = object()
+# Sentinel: this key takes a positive whole number, stored as an int.
+POSITIVE_INT = object()
 
 # The prompt-prefix opt-ins are tri-state, not strings: the CLI takes a word and
 # config.json stores the same True/False/None shape ``setup --always-dialogue``
@@ -5230,6 +5250,15 @@ _CONFIG_SET_KEYS = {
     # unset; see src/book_review/progress.py.
     "book_review_after_translate": frozenset({"on", "off"}),
     "book_review_canary": frozenset({"on", "off"}),
+    # The review stack's own CLI, model and width: the judge sweep (book-review
+    # and judge-review) and the book-review synthesis read the CLI and model
+    # before the translate-side `headless_cli`; only the book-review sweep reads
+    # the width. So "Cursor Grok, 5 at a time" is said once per book instead of
+    # at every consent gate. See src/harness/profile.py
+    # `review_pins` and src/book_review/judging.py `_width`.
+    "review_headless_cli": frozenset(state.CLI_VALUES),
+    "review_worker_model": FREE_TEXT,
+    "review_concurrency": POSITIVE_INT,
     # The Codex model `image_pass.py generate` runs a job on when neither the
     # job nor `--model` names one; several comma-separated give each candidate
     # of a job a different one. Read by `src/image_pass/jobs.py`.
@@ -5335,6 +5364,15 @@ def config_set(project: str, *, key: str, value: str) -> dict:
                 "--effort on the individual fanout command for a single run"
             )
         stored: object = value
+    elif allowed_values is POSITIVE_INT:
+        try:
+            stored = int(value)
+        except (TypeError, ValueError):
+            stored = 0
+        if stored < 1:
+            raise HarnessValidationError(
+                f"invalid value {value!r} for {key}; a whole number of at least 1"
+            )
     else:
         if value not in allowed_values:
             allowed = ", ".join(sorted(allowed_values))
@@ -5349,6 +5387,36 @@ def config_set(project: str, *, key: str, value: str) -> dict:
     cfg[key] = stored
     state.save_config(project_dir, cfg)
     return {"project": project_dir.name, "key": key, "value": stored, "config": cfg}
+
+
+def defaults(project: str, *, apply: bool = False, sets: list[str] | None = None,
+             reset: bool = False) -> dict:
+    """Show (or, with ``apply``, pin) the operator's harness defaults on one book.
+
+    Without ``apply`` nothing is written: the payload is the decision sheet the
+    skill prints at Gate 0 (references/defaults.md), with ``sets`` already folded
+    in so the operator sees what an ``--apply`` with the same flags would pin.
+    With ``apply`` the pinned values are written through the book's ordinary
+    config keys and the merged result is stored as ``defaults_applied``.
+    """
+    from src.harness import defaults as hdefaults
+    from src.harness_guard import HarnessValidationError
+
+    project_dir = state.resolve_project_dir(project)
+    try:
+        if apply:
+            out = hdefaults.apply(project_dir, sets=sets, reset=reset)
+        else:
+            out = hdefaults.preview(project_dir, sets=sets, reset=reset)
+    except hdefaults.DefaultsError as exc:
+        raise HarnessValidationError(str(exc)) from None
+    out = {"project": project_dir.name, **out}
+    out["instructions"] = (
+        "Pinned on this book; status.defaults now reads the snapshot." if apply else
+        "Print `sheet` at Gate 0 with setup's own questions and END the turn. On the "
+        "user's reply run `defaults --apply` with a `--set section.key=value` per change."
+    )
+    return out
 
 
 def _parse_captions_tiers(raw: str | None) -> set:
@@ -5596,6 +5664,12 @@ def _suggested_reference(
 
 # ── status (resume at a glance) ─────────────────────────────────────────────
 
+def _defaults_block(cfg: dict, *, started: bool = False) -> dict:
+    from src.harness.defaults import status_block
+
+    return status_block(cfg, started=started)
+
+
 def status(project: str) -> dict:
     """Report a project's pipeline progress at a glance (read-only; no spend).
 
@@ -5672,6 +5746,9 @@ def status(project: str) -> dict:
             cfg=cfg,
         ).to_payload(),
         "headless_prompt_cache": cfg.get("headless_prompt_cache") or "auto",
+        # How much of the run proceeds unasked (src/harness/defaults.py): the
+        # book's `defaults_applied` snapshot, else the operator's defaults file.
+        "defaults": _defaults_block(cfg),
         # Raw tri-state values (null = auto). Without these the only way to learn
         # which prefix mode a book is in was to re-run setup or read config.json.
         "prompt_prefix": {
@@ -5742,6 +5819,10 @@ def status(project: str) -> dict:
             "translated": n_trans,
             "complete": complete,
         })
+
+    if translated_chunks:
+        # Gate 0 is not owed mid-book: --apply would re-pin backend and model.
+        base["defaults"] = _defaults_block(cfg, started=True)
 
     if total_chunks == 0:
         stage = "pre-chunk"
@@ -6744,6 +6825,17 @@ OUTPUT_SCHEMAS: dict[str, dict[str, str]] = {
             "`extra_flags` whatever headless_extra_flags carries once --effort is split out"
         ),
         "headless_prompt_cache": "persisted prompt-cache TTL for headless waves (auto | 5m | 1h | off); default auto",
+        "defaults": (
+            "{applied, source, flow, limits, ...}: how much of the run proceeds unasked. "
+            "`applied` true means `defaults --apply` pinned this book (`source` is the file "
+            "it came from, plus `applied_at` / `overrides`); false means `flow` is read live "
+            "from prompts/harness_defaults.json (else the manual example) and `next` says to "
+            "run Gate 0. `gate0` is true when the decision sheet is owed: not yet applied, "
+            "nothing translated yet, and the file pins something (never in manual mode); "
+            "`gate0_optional` replaces it on a book started before its defaults were "
+            "pinned. `error` replaces flow "
+            "when the user file is broken"
+        ),
         "prompt_prefix": (
             "dict {always_include_dialogue, always_include_image_instructions} — the raw "
             "tri-state prompt-prefix opt-ins (true | false | null, where null = auto: on "
@@ -6782,6 +6874,18 @@ OUTPUT_SCHEMAS: dict[str, dict[str, str]] = {
             "one row per file: {file, action: created|updated|unchanged|skipped, chars "
             "(written text length) or reason (why skipped)}"
         ),
+    },
+    "defaults": {
+        "project": "project slug",
+        "applied": "true when this book carries a defaults_applied snapshot (always true after --apply)",
+        "source": "the file the values came from: harness_defaults.json, the manual example, or builtin",
+        "config_writes": "book config keys --apply writes (or would write) from every non-ask value",
+        "config_removals": "book config keys an earlier --apply wrote that this one no longer pins; --apply removes (or would remove) them",
+        "overrides": "this book's --set values, {section: {key: value}}; kept across re-applies unless --reset",
+        "sheet": "the decision sheet: one {key, value, source, book?} row per decision; `book` is what the book's config already holds",
+        "flow": "the resolved flow block (ask | a concrete choice per gate)",
+        "limits": "{max_auto_jobs, max_auto_wall_minutes}: above either an auto step stops and asks",
+        "instructions": "what to do with this payload",
     },
     "config-set": {
         "project": "project slug",

@@ -685,8 +685,29 @@ def _build_parser() -> argparse.ArgumentParser:
              "Safe to change mid-book — re-run translate-prepare and only "
              "untranslated chunks are re-rendered); "
              "headless_extra_flags=<free text, whitespace-split into argv — "
-             "never --bare or --effort>",
+             "never --bare or --effort>; "
+             "review_headless_cli=auto|claude|cursor|codex and "
+             "review_worker_model=<model id> (the judge sweep and book-review "
+             "synthesis run there when no --cli/--worker-model is passed); "
+             "review_concurrency=<whole number, the judge sweep's width>",
     )
+
+    # defaults (the operator's harness defaults file, pinned per book) --------
+    dfp = sub.add_parser(
+        "defaults",
+        help="Show the decision sheet from prompts/harness_defaults.json (else the "
+             "manual example); --apply pins it on this book",
+    )
+    add_project(dfp)
+    dfp.add_argument("--apply", action="store_true",
+                     help="Write the pinned values to this book's config and store the "
+                          "defaults_applied snapshot")
+    dfp.add_argument("--set", dest="sets", action="append", default=None,
+                     metavar="SECTION.KEY=VALUE",
+                     help="Per-book override, repeatable, e.g. --set flow.sample_size=1-6 "
+                          "--set review.concurrency=5")
+    dfp.add_argument("--reset", action="store_true",
+                     help="Drop this book's earlier --set overrides before applying")
 
     # captions (backfill [CAPTION] markers into an already-translated book) ---
     cap = sub.add_parser(
@@ -1097,6 +1118,9 @@ def _dispatch(args: argparse.Namespace):
         return flow.log_event(args.project, event=args.event, data=args.data)
     if cmd == "config-set":
         return flow.config_set(args.project, key=args.key, value=args.value)
+    if cmd == "defaults":
+        return flow.defaults(args.project, apply=args.apply, sets=args.sets,
+                             reset=args.reset)
     if cmd == "captions":
         return flow.captions(args.project, accept_tiers=args.accept_tiers,
                              accept=args.accept, reject=args.reject,
