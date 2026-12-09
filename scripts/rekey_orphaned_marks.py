@@ -219,6 +219,7 @@ def rekey_project(
                     rule_id=record.get("rule_id"),
                     model=record.get("model"),
                     prompt_version=record.get("prompt_version"),
+                    effort=record.get("effort"),
                     run_id=record.get("run_id"),
                     carried_from=record.get("issue_key"),
                 )

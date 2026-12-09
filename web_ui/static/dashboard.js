@@ -4238,6 +4238,16 @@
             notes.push('No model on this CLI has been through the calibration exam, so ' +
                 'the floor is not known to hold for this run.');
         }
+        // A Claude id does not name its effort, so the effort is compared apart.
+        if (data.calibrated_effort && eff.worker_model === data.calibrated_model &&
+                eff.effort !== data.calibrated_effort) {
+            notes.push('The floor was calibrated at effort ' + data.calibrated_effort +
+                ', not ' + eff.effort + '; verdicts are held to this model\'s highest floor.');
+        }
+        if (eff.cli === 'claude' && eff.worker_model === data.calibrated_model) {
+            notes.push('This is the Claude backup. It hides no more real defects than the ' +
+                'Cursor pair but removes less noise, most of all on grammar findings.');
+        }
         if (data.pending_drafts) {
             notes.push(data.pending_drafts + ' draft(s) from an earlier wave are still on ' +
                 'disk. Preparing a new one clears them.');

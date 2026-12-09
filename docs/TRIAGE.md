@@ -83,8 +83,9 @@ changes how the book is translated or judged.
 | the calibrated pair: `DEFAULT_TRIAGE_MODEL[cli]` and `DEFAULT_TRIAGE_CLI` | `repo-default` | `repo-default` |
 
 The bottom rung is what makes this pass safe to put behind a button.
-`TRIAGE_CONFIDENCE_FLOOR` is one number for the whole corpus and it was swept
-against verdicts from one model on one CLI — **Cursor, `cursor-grok-4.6-medium`**.
+Each floor was swept against verdicts from one model on one CLI. The primary
+pair is **Cursor, `cursor-grok-4.6-medium`**, held to `TRIAGE_CONFIDENCE_FLOOR`
+(0.85); the Claude backup is below.
 Before the ladders, a run with no flags fell through to whatever the book and the
 host happened to say: most books here are `headless_cli: claude` or `auto`, and
 the dashboard's Flask process is a plain shell where host detection answers
@@ -95,23 +96,44 @@ surface that ran this pass typed both by hand, and a button has no hand.
 **The CLI pin is independent of `headless_cli` on purpose.** Which backend writes
 and judges a book is a decision about its prose; this pass only filters what the
 coded checkers said about it, so a book translated on Claude still triages on
-Cursor. `triage_headless_cli` moves one book off that (`auto` un-pins it back to
-`headless_cli` and host detection) — at the cost of `calibrated_model: null`,
-which is what the next paragraph is about.
+Cursor. `triage_headless_cli` moves one book off that — `claude` onto the backup
+pair below, `auto` back to `headless_cli` and host detection.
 
 **A pinned CLI is never second-guessed against PATH.** `resolve_profile` switches
 a *guessed* family when its binary is missing; a pin is a decision, so a machine
 without `cursor-agent` gets that CLI's own "not on PATH" message through
 `preflight_error` — reported by `status`, shown in the dashboard popup, and
-relayed by the skill — rather than a silent swap onto the family with no
-calibrated model. `status`'s `instructions` names `triage_headless_cli` in the
+relayed by the skill — rather than a silent swap onto the weaker backup. `status`'s `instructions` names `triage_headless_cli` in the
 same breath, because the pin is why the machine was asked for that CLI at all.
 
-`claude` is deliberately `None` in that table: no Claude model has been through
-`replay_triage.py --exam`, and naming one would assert a calibration that does not
-exist. `status` reports `calibrated_model` beside `effective.worker_model` so a
-caller can compare them, and both the dashboard popup and the skill say so when
-they disagree. Overriding is allowed; going quiet about it is not.
+### The Claude backup: Sonnet 5.5 at medium, floor 0.92
+
+For when Cursor is out of usage. Calibrated 2026-12-08 against Grok's recorded
+verdicts (`docs/design/claude-triage-calibration.md`, design scratch, not
+tracked); it did **not** match Grok, which is why `DEFAULT_TRIAGE_CLI` stays
+`cursor`.
+
+| on the 285 calibration findings Grok also judged | real defects hidden | false positives removed |
+|---|---|---|
+| Grok 4.6 @ 0.85 (recorded) | 1 of 73 | 166 of 212 |
+| Sonnet 5.5 medium @ 0.92 | 0 of 73 | 104 (63% of Grok's) |
+| — dictionary only | 0 of 13 | 83 (75% of Grok's 110) |
+| — grammar only | 0 of 60 | 21 (38% of Grok's 56) |
+
+So on this set the backup hid no real defect and cleared most dictionary noise,
+but it leaves most grammar noise for a human. Every verdict records its `model` and `effort`, and is held to
+**its own model's floor** (`TRIAGE_MODEL_FLOORS` / `triage_floor_for` in
+`web_ui/evaluations.py`, applied by `triage_hides`): Grok's verdicts keep 0.85,
+Sonnet-medium's get 0.92. A Claude id does not name its effort, so a Sonnet wave at
+any other effort — or a Sonnet verdict with no effort recorded — is held to
+Sonnet's highest floor, and `status` reports `calibrated_effort` beside
+`effective.effort` and says so when they differ.
+
+`codex` has no row: a run there is unpinned, reported as `calibrated_model: null`,
+and held to the corpus floor nobody swept for it. `status` reports
+`calibrated_model` beside `effective.worker_model` so a caller can compare them,
+and both the dashboard popup and the skill say so when they disagree. Overriding
+is allowed; going quiet about it is not.
 
 The ladder is read *after* the CLI is settled, because `resolve_profile` falls
 back to the other CLI when a guessed one's binary is missing — pinning Cursor's
@@ -129,14 +151,14 @@ rather than setting the config key, which would build
 `headless_effort_triage` remains the lever on Claude, where effort rides in argv.
 
 ```bash
-# Move one book off the calibrated CLI. Its model rung goes with it: there is
-# no calibrated Claude model, so such a run reports calibrated_model: null.
+# Move one book onto the Claude backup (Sonnet 5.5, medium, floor 0.92).
 python scripts/harness.py config-set --project my-book \
     --key triage_headless_cli --value claude
 
-# Claude: effort rides in argv, so the config key is the lever.
+# Claude: effort rides in argv, so the config key is the lever. Anything but
+# medium is uncalibrated and held to Sonnet's highest floor.
 python scripts/harness.py config-set --project my-book \
-    --key headless_effort_triage --value low
+    --key headless_effort_triage --value high
 
 # Cursor: effort rides in the model id, so pin the id that names it.
 python scripts/harness.py config-set --project my-book \
@@ -249,7 +271,10 @@ chunk whose quoted text has moved. `prepare` reports the tally.
  "model": "grok-4.6[...]", "prompt_version": "...", "run_id": "triage-..."}
 ```
 
-Only `suppress` **at or above `TRIAGE_CONFIDENCE_FLOOR`** hides anything. A
+Verdicts written since 2026-12-08 also carry `"effort"` when the wave knew it.
+
+Only `suppress` **at or above the verdict's own model's floor** hides anything
+(`TRIAGE_CONFIDENCE_FLOOR`, 0.85, for Grok; 0.92 for Sonnet medium). A
 `keep`, a low-confidence `suppress`, and a malformed confidence all leave the
 finding live. The two errors are not symmetric and the prompt says so: letting a
 false positive through costs a reader one glance; suppressing a real defect
@@ -333,8 +358,17 @@ reporting two numbers at each:
 2. **Noise removed** — `false_positive` findings suppressed. The only reason to
    run the pass.
 
-`TRIAGE_CONFIDENCE_FLOOR` (`web_ui/evaluations.py`) is the lowest floor that
-still loses nothing, and it moves only with a number from this script attached.
+`TRIAGE_CONFIDENCE_FLOOR` and `TRIAGE_MODEL_FLOORS` (`web_ui/evaluations.py`)
+move only with a number from this script attached. Each model has its own floor,
+so score one at a time: `--model claude-sonnet-5-5 --effort medium` keeps only
+that model's verdicts and compares the sweep with its floor. Without `--model`
+the output lists verdicts per model and warns when verdicts held to different
+floors are scored together.
+
+The veto is the ideal, not today's state: Grok at 0.85 loses one real defect on
+the non-exam corpus, and its zero-loss floor is 0.99. The Claude backup was
+therefore held to "no worse than Grok", not to zero
+(`docs/design/claude-triage-calibration.md`).
 
 **Keep the exam books out.** `wonder-book-of-horses`, `the-little-duke` and
 `bambi-a-life-in-the-woods` are the frozen holdout

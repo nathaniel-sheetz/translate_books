@@ -141,3 +141,59 @@ def test_every_renderable_status_has_a_label(lang):
     labels = get_strings(lang)["rec_statuses"]
     missing = [s for s in app._RECOMMENDATION_STATUSES if s not in labels]
     assert missing == []
+
+
+# --- floors per model --------------------------------------------------------
+
+def test_an_unlisted_model_keeps_the_corpus_floor():
+    from web_ui.evaluations import triage_floor_for
+
+    assert triage_floor_for("cursor-grok-4.6-medium") == TRIAGE_CONFIDENCE_FLOOR
+    assert triage_floor_for(None) == TRIAGE_CONFIDENCE_FLOOR
+
+
+def test_the_claude_backup_has_its_own_floor():
+    from web_ui.evaluations import triage_floor_for
+
+    assert triage_floor_for("claude-sonnet-5-5", "medium") == 0.92
+
+
+@pytest.mark.parametrize("effort", [None, "", "high", "low"])
+def test_an_effort_nobody_swept_gets_the_model_s_highest_floor(effort):
+    """Not the corpus default: the calibration says nothing about that effort."""
+    from web_ui.evaluations import TRIAGE_MODEL_FLOORS, triage_floor_for
+
+    highest = max(f for (m, _), f in TRIAGE_MODEL_FLOORS.items() if m == "claude-sonnet-5-5")
+    assert triage_floor_for("claude-sonnet-5-5", effort) == highest
+
+
+@pytest.mark.parametrize("model,effort,confidence,expected", [
+    ("claude-sonnet-5-5", "medium", 0.90, False),
+    ("claude-sonnet-5-5", "medium", 0.92, True),
+    ("claude-sonnet-5-5", None, 0.90, False),
+    ("cursor-grok-4.6-medium", None, 0.86, True),
+    ("grok-4.6[effort=medium,fast=false]", None, 0.85, True),
+])
+def test_a_record_is_held_to_its_own_model_s_floor(model, effort, confidence, expected):
+    record = {"verdict": "suppress", "confidence": confidence, "model": model}
+    if effort:
+        record["effort"] = effort
+    assert triage_hides(record) is expected
+
+
+def test_an_explicit_floor_still_wins():
+    record = {"verdict": "suppress", "confidence": 0.90, "model": "claude-sonnet-5-5",
+              "effort": "medium"}
+    assert triage_hides(record, floor=0.85) is True
+
+
+def test_append_triage_records_effort_only_when_known(tmp_path):
+    from web_ui.evaluations import append_triage, load_all_triage_by_chunk
+
+    append_triage(tmp_path, "c1", "dictionary", 0, "keep", key="k1", confidence=0.5,
+                  model="claude-sonnet-5-5", effort="medium")
+    append_triage(tmp_path, "c1", "dictionary", 1, "keep", key="k2", confidence=0.5,
+                  model="cursor-grok-4.6-medium")
+    first, second = load_all_triage_by_chunk(tmp_path)["c1"]
+    assert first["effort"] == "medium"
+    assert "effort" not in second

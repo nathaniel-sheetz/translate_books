@@ -638,3 +638,37 @@ def test_re_stamping_the_same_time_writes_nothing(tmp_path: Path):
     assert record_chapters(tmp_path, ["chapter_01"], "2026-10-28T10:00:00") == 0
     assert state_path(tmp_path).stat().st_mtime_ns == before
     assert [p.name for p in state_path(tmp_path).parent.iterdir()] == ["state.json"]
+
+
+# --- the Claude backup's own floor -------------------------------------------
+
+def _run_sonnet(book: Path, **kw):
+    """A wave on the Claude backup pair, through the same prepare/fanout/commit."""
+    assert tp.prepare(book, cli="claude")["status"] == "ok"
+    out = tp.fanout(book, runner=_answering_runner(**kw), concurrency=1)
+    assert not out["failed"], out
+    return tp.commit(book)
+
+
+def test_the_backup_records_its_model_and_effort(book: Path):
+    """A Claude id does not name its effort, and the floor depends on both."""
+    out = _run_sonnet(book, confidence=0.95)
+    assert out["floor"] == 0.92
+    records = load_all_triage_by_chunk(book)[CHUNK]
+    assert {r["model"] for r in records} == {"claude-sonnet-5-5"}
+    assert {r["effort"] for r in records} == {"medium"}
+
+
+def test_the_backup_is_held_to_its_own_floor(book: Path):
+    """0.90 clears Grok's floor and not Sonnet's, so it hides nothing here."""
+    out = _run_sonnet(book, confidence=0.90)
+    assert out["suppressed"] == 0 and out["kept"] == 2
+    by_key = build_triaged(load_all_triage_by_chunk(book)[CHUNK])
+    assert is_triaged(by_key, "dictionary", _ni("Sigfridos")) is False
+
+
+def test_the_backup_hides_at_its_floor(book: Path):
+    out = _run_sonnet(book, confidence=0.92)
+    assert out["suppressed"] == 2
+    by_key = build_triaged(load_all_triage_by_chunk(book)[CHUNK])
+    assert is_triaged(by_key, "dictionary", _ni("Sigfridos")) is True
