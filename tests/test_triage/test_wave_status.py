@@ -507,3 +507,11 @@ def test_the_schema_documents_every_key_status_returns(book: Path):
     documented = set(out["_schema"])
     returned = set(out) - {"_schema"}
     assert returned <= documented, returned - documented
+
+
+def test_status_names_the_cli_default_effort_in_words(book: Path):
+    """An unset effort is the CLI's own default, not the string "None"."""
+    out = tp.status(book, cli="claude", effort="default", check_cli=False)
+    assert out["effective"]["effort"] is None
+    assert "Effort the CLI's own default is not the calibrated medium" in out["instructions"]
+    assert "None" not in out["instructions"]

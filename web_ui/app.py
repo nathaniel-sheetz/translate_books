@@ -7480,7 +7480,7 @@ def project_chunk_evaluation_get(project_id, chunk_id):
     # design — so a card that marked dismissals and ignores but not these left
     # the largest share of the Review stage's drop unexplainable from here.
     # Carries the verdict rather than only the fact: the confidence is the axis
-    # `TRIAGE_CONFIDENCE_FLOOR` moves along, and `triage_hid` is deliberately
+    # each model's floor (`triage_floor_for`) moves along, and `triage_hid` is deliberately
     # not "a verdict exists" — a keep, and a suppress under the floor, hid
     # nothing and must not be drawn as though they had.
     triaged = build_triaged(load_all_triage_by_chunk(project_dir).get(chunk_id, []))
@@ -11219,7 +11219,7 @@ def _finding_item(finding: dict, chapter: str, es_idx, context: dict,
         # rather than only when one suppressed something: a `keep`, a suppress
         # under the floor, and a suppress a human has since overruled are
         # exactly the rows calibration is read from, and the confidence is the
-        # axis `TRIAGE_CONFIDENCE_FLOOR` moves along. You cannot choose a floor
+        # axis each model's floor (`triage_floor_for`) moves along. You cannot choose a floor
         # from a page that only shows you the verdicts above it.
         #
         # `triage_hid` is deliberately not `status == "auto_suppressed"`. The

@@ -4242,7 +4242,7 @@
         if (data.calibrated_effort && eff.worker_model === data.calibrated_model &&
                 eff.effort !== data.calibrated_effort) {
             notes.push('The floor was calibrated at effort ' + data.calibrated_effort +
-                ', not ' + eff.effort + '; verdicts are held to this model\'s highest floor.');
+                ', not ' + (eff.effort || "the CLI's own default") + '; verdicts are held to this model\'s highest floor.');
         }
         if (eff.cli === 'claude' && eff.worker_model === data.calibrated_model) {
             notes.push('This is the Claude backup. It hides no more real defects than the ' +

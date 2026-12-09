@@ -672,3 +672,17 @@ def test_the_backup_hides_at_its_floor(book: Path):
     assert out["suppressed"] == 2
     by_key = build_triaged(load_all_triage_by_chunk(book)[CHUNK])
     assert is_triaged(by_key, "dictionary", _ni("Sigfridos")) is True
+
+
+def test_a_backup_wave_at_the_cli_default_effort_records_none(book: Path):
+    """No effort known: nothing is stamped, and the model's highest floor holds."""
+    assert tp.prepare(book, cli="claude", effort="default")["status"] == "ok"
+    manifest, _ = tp.load_manifest(book)
+    assert manifest["effort"] is None
+    out = tp.fanout(book, runner=_answering_runner(confidence=0.90), concurrency=1)
+    assert not out["failed"], out
+    out = tp.commit(book)
+    assert out["floor"] == 0.92
+    assert out["suppressed"] == 0
+    records = load_all_triage_by_chunk(book)[CHUNK]
+    assert all("effort" not in r for r in records)

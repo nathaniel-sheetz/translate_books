@@ -151,14 +151,22 @@ def score_project(
     """Join one book's verdicts onto its labels and tally them per floor.
 
     ``model`` / ``effort`` keep only verdicts that recorded exactly that model
-    (and effort). ``by_model`` counts the verdicts kept, per model, either way.
+    (and effort), and drop the labels another model's verdict covers, so the
+    counts and the "removes X of N" denominator describe that model alone. A
+    label no model triaged stays, as "labelled, not triaged", either way.
+    ``by_model`` counts the verdicts kept, per model.
     """
     labels = marked_findings(project_dir)
     verdicts = triage_verdicts(project_dir)
-    if model:
-        verdicts = {k: v for k, v in verdicts.items() if v.get("model") == model}
-    if effort:
-        verdicts = {k: v for k, v in verdicts.items() if v.get("effort") == effort}
+    if model or effort:
+        kept = {
+            k: v for k, v in verdicts.items()
+            if (not model or v.get("model") == model)
+            and (not effort or v.get("effort") == effort)
+        }
+        other = verdicts.keys() - kept.keys()
+        labels = {k: lbl for k, lbl in labels.items() if k not in other}
+        verdicts = kept
     by_model: dict[str, int] = {}
     floors: set[float] = set()
     for v in verdicts.values():
@@ -259,6 +267,8 @@ def main() -> int:
     parser.add_argument("--effort", help="with --model: only verdicts recorded at this effort")
     parser.add_argument("--out", help="Write the full report as JSON to this path")
     args = parser.parse_args()
+    if args.effort and not args.model:
+        parser.error("--effort needs --model: an effort means nothing across models")
     # The floor the sweep is compared with: the selected model's own, or the
     # corpus default when every model is scored together.
     current = triage_floor_for(args.model, args.effort) if args.model else TRIAGE_CONFIDENCE_FLOOR

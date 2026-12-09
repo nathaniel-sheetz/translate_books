@@ -2,6 +2,17 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.1.0] - 2026-12-09
+
+### Added
+- **A calibrated Claude backup for triage, for when Cursor is out of usage.** The `claude` row of the triage pass now pins Sonnet 5.5 at medium effort (`DEFAULT_TRIAGE_MODEL`, `CALIBRATED_TRIAGE_EFFORT`) instead of nothing. It was calibrated 2026-12-08 against Grok's recorded verdicts and holds its verdicts to a floor of its own, 0.92. At that floor it hid no real defect, but it removes about 63% of the noise Grok removes at 0.85 (dictionary about 75%, grammar under 40%), so Cursor stays the default. `harness.py config-set --key triage_headless_cli --value claude` moves a book onto it, and the preflight hint now says so.
+- **Floors per model and effort.** `TRIAGE_MODEL_FLOORS` and `triage_floor_for(model, effort)` in `web_ui/evaluations.py`. A listed model at an effort nobody swept, or with no effort recorded, gets that model's highest floor. Any other model keeps `TRIAGE_CONFIDENCE_FLOOR` (0.85), so Grok's verdicts are unchanged.
+- **`replay_triage.py --model` / `--effort`** score one model's verdicts against that model's own floor, and drop the labels another model triaged from the counts. Without them, the report lists verdicts per model and warns when verdicts held to different floors are scored together. 0.92 is added to the sweep's floors.
+
+### Changed
+- **Triage verdicts record `effort`** when it is known, because a Claude model id does not name it. Commit, the dashboard's mark carry-forward and `rekey_orphaned_marks.py` preserve it. Records without an effort keep their old shape.
+- **`triage_hides` and `is_triaged` hold each verdict to its own model's floor** unless a floor is passed. `status` and `commit` report the floor of the wave's model and effort, and `status` (and the dashboard's triage popup) flags a Claude wave at an effort other than medium.
+
 ## [0.91.0.0] - 2026-12-08
 
 ### Added

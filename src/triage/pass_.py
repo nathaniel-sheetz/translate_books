@@ -104,8 +104,8 @@ MODEL_CONFIG_KEY = "triage_worker_model"
 #: family pins nothing. Most books here are ``headless_cli: claude`` or ``auto``,
 #: and the dashboard's Flask process is a plain shell where ``detect_host`` says
 #: ``unknown`` and the ladder's last tier answers ``claude`` -- all of which land
-#: on the ``claude`` row, which is ``None`` on purpose, and the wave then runs
-#: whatever the launcher defaults to against a floor nobody swept for it. Every
+#: on the ``claude`` row -- once ``None``, now the Claude backup, which removes
+#: less noise than the Cursor pair (see ``DEFAULT_TRIAGE_MODEL``). Every
 #: surface that ran this pass typed ``--cli cursor`` by hand, and a button has no
 #: hand: the same gap the model ladder closed, one rung further out.
 #:
@@ -113,8 +113,8 @@ MODEL_CONFIG_KEY = "triage_worker_model"
 #: model ladder ignores its ``worker_model``: which backend writes and judges a
 #: book is a decision about its prose, while this pass only filters what the
 #: coded checkers said about it. A book that must triage on the other family says
-#: so with ``triage_headless_cli`` -- and ``status`` reports ``calibrated_model``
-#: as ``None`` there, because that is what moving off this row costs.
+#: so with ``triage_headless_cli`` -- and ``status`` reports that family's own
+#: ``calibrated_model`` (``None`` where none has been swept) and floor.
 DEFAULT_TRIAGE_CLI = "cursor"
 
 #: Per-book override of the row above, set with
@@ -350,7 +350,7 @@ def _resolve_triage_cli(cfg: dict, override: Optional[str]) -> tuple[Optional[st
     vocabulary, and ``repo-default`` is a *decided* source there: a pin is never
     second-guessed against PATH, so a machine without ``cursor-agent`` gets the
     launcher's own "not on PATH" message rather than a silent swap onto a family
-    with no calibrated model at all.
+    calibrated to remove less noise.
 
     ``(None, "auto")`` when the book pins ``auto``, which is a book saying "do
     not pin this pass". The answer goes back to ``resolve_profile``'s own ladder
@@ -535,9 +535,8 @@ def status(
         instructions = "Fix the CLI error above; nothing can run until then."
         if prof.cli_source == "repo-default":
             # The pin is why this machine is being asked for a CLI it may not
-            # have, so the way off it belongs in the same breath. Not a
-            # recommendation: the other family has no calibrated model, which is
-            # what `calibrated_model: null` beside it says.
+            # have, so the way off it belongs in the same breath: the Claude
+            # backup, calibrated with a floor of its own but removing less noise.
             instructions += (
                 f" This pass pins {prof.cli} because the confidence floor was "
                 f"calibrated there; `harness.py config-set --key {CLI_CONFIG_KEY} "
@@ -555,8 +554,9 @@ def status(
         and prof.worker_model == DEFAULT_TRIAGE_MODEL.get(prof.cli)
         and prof.effort != calibrated_effort
     ):
+        effort_label = prof.effort or "the CLI's own default"
         instructions += (
-            f" Effort {prof.effort} is not the calibrated {calibrated_effort}; "
+            f" Effort {effort_label} is not the calibrated {calibrated_effort}; "
             "its verdicts are held to this model's highest floor."
         )
 
@@ -1179,9 +1179,9 @@ def commit(project_dir: Path | str) -> dict[str, Any]:
 
     model = manifest.get("model")
     # Recorded on every verdict: the floor depends on it, and a Claude model id
-    # does not name it. "default" is what fanout writes when nothing set one.
-    effort = manifest.get("effort")
-    effort = effort if effort and effort != "default" else None
+    # does not name it. prepare/fanout write resolve_profile's effort: a level,
+    # or None when the CLI's own default answered.
+    effort = manifest.get("effort") or None
     floor = triage_floor_for(model, effort)
     run_id = manifest.get("run_id")
     pversion = manifest.get("prompt_version")
