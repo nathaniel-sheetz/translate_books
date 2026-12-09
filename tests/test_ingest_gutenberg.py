@@ -10,6 +10,7 @@ from scripts.ingest_gutenberg import (
     decode_html_bytes,
     fetch_bytes,
     fetch_html,
+    find_book_body,
     linked_images,
     write_heading_outline,
 )
@@ -457,3 +458,64 @@ class TestNormalizeGutenbergUrl:
     def test_other_urls_are_left_alone(self, url):
         from scripts.ingest_gutenberg import normalize_gutenberg_url
         assert normalize_gutenberg_url(url) == url
+
+
+_HEADER = "<pre>Title: A Book\n\n*** START OF THIS PROJECT GUTENBERG EBOOK A BOOK ***\n</pre>"
+_FOOTER = (
+    "<pre>\n\nEnd of the Project Gutenberg EBook of A Book\n\n"
+    "*** END OF THIS PROJECT GUTENBERG EBOOK A BOOK ***\n\nLicense text.\n</pre>"
+)
+_CHAPTERS = "".join(
+    f"<h3>CHAPTER {n}</h3><p>{'Chatterer ran along the stone wall. ' * 10}</p>"
+    for n in range(1, 4)
+)
+
+
+def _body_text(html: str) -> str:
+    return find_book_body(BeautifulSoup(html, "html.parser")).get_text()
+
+
+class TestFindBookBody:
+    def test_well_formed_book_strips_header_and_footer(self):
+        text = _body_text(f"<body>{_HEADER}<p>Title page</p>{_CHAPTERS}{_FOOTER}</body>")
+        assert "CHAPTER 3" in text
+        assert "Title page" in text
+        assert "START OF THIS" not in text
+        assert "End of the Project" not in text
+        assert "License text" not in text
+
+    def test_unclosed_p_does_not_take_the_book_with_the_footer(self):
+        # Gutenberg #37952: an unclosed <p> before a <div> makes html.parser
+        # nest the rest of the book, footer included, inside that <p>.
+        html = (
+            f"<body>{_HEADER}<p>Title page</p>"
+            f"<p><i>HARRISON CADY</i><br><div><img src='decal.jpg'></div>"
+            f"{_CHAPTERS}{_FOOTER}</body>"
+        )
+        text = _body_text(html)
+        assert "HARRISON CADY" in text
+        assert "CHAPTER 1" in text and "CHAPTER 3" in text
+        assert "End of the Project" not in text
+        assert "END OF THIS" not in text
+        assert "License text" not in text
+        assert "START OF THIS" not in text
+
+    def test_long_credits_in_the_header_pre_still_drop_with_it(self):
+        credits = "Produced by " + "a long list of volunteers, " * 15
+        header = (
+            "<pre>*** START OF THIS PROJECT GUTENBERG EBOOK A BOOK ***"
+            f"<span>{credits}</span></pre>"
+        )
+        text = _body_text(f"<body>{header}{_CHAPTERS}{_FOOTER}</body>")
+        assert "Produced by" not in text
+        assert "CHAPTER 1" in text
+
+    def test_unclosed_p_before_the_start_marker_keeps_the_book(self):
+        # The same swallow one step earlier: the element holding the start
+        # marker holds the whole book too.
+        html = f"<body><p>Produced by someone<div>{_HEADER}{_CHAPTERS}{_FOOTER}</div></body>"
+        text = _body_text(html)
+        assert "CHAPTER 1" in text and "CHAPTER 3" in text
+        assert "Produced by someone" not in text
+        assert "START OF THIS" not in text
+        assert "End of the Project" not in text
