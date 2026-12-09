@@ -37,6 +37,7 @@ cp translation.example.txt translation.txt   # now yours
 | `book_groups.json` | `book_groups.example.json` |
 | `decisions_taxonomy.json` | `decisions_taxonomy.example.json` |
 | `kdp_defaults.json` | `kdp_defaults.example.json` |
+| `harness_defaults.json` | `harness_defaults.example.json` (the fallback: ask at every gate); `harness_defaults.semi-auto.example.json` is the documented recipe for a run with about six gates |
 | `kdp_description_examples.md` | `kdp_description_examples.example.md` |
 | `book_metadata_guide.md` | `book_metadata_guide.example.md` |
 

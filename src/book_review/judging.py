@@ -113,6 +113,20 @@ def _context(project_dir: Path, names: list[str]):
     return build_judge_context(project_dir, names, None, None)
 
 
+def _width(project_dir: Path, concurrency: Optional[int]) -> tuple[int, str]:
+    """The sweep's width and where it came from: the flag, the book's
+    ``review_concurrency``, else :data:`DEFAULT_CONCURRENCY`."""
+    if concurrency:
+        return concurrency, "--concurrency"
+    from src.harness import state
+    from src.harness.profile import REVIEW_CONCURRENCY_KEY
+
+    pinned = state.load_config(Path(project_dir)).get(REVIEW_CONCURRENCY_KEY)
+    if isinstance(pinned, int) and not isinstance(pinned, bool) and pinned >= 1:
+        return pinned, "config"
+    return DEFAULT_CONCURRENCY, "default"
+
+
 def _bad_concurrency(concurrency: Optional[int]) -> Optional[str]:
     if concurrency is not None and concurrency < 1:
         return f"concurrency must be at least 1, got {concurrency}"
@@ -203,9 +217,10 @@ def estimate(
     project_dir = Path(project_dir)
     p = plan(project_dir, judges=judges)
     prof = _profile(project_dir, cli, worker_model, effort)
+    width, width_source = _width(project_dir, concurrency)
     out: dict[str, Any] = {"plan": p, "effective": prof.to_payload(),
-                           "concurrency": concurrency or DEFAULT_CONCURRENCY,
-                           "concurrency_source": "--concurrency" if concurrency else "default",
+                           "concurrency": width,
+                           "concurrency_source": width_source,
                            **_job_timeout_payload(prof, job_timeout)}
     bad = _bad_concurrency(concurrency) or _bad_job_timeout(job_timeout)
     if bad:
@@ -285,7 +300,8 @@ def run(
     """Run the sweep under the book's lock. Spends subscription tokens.
 
     ``concurrency`` is the width of both waves (pass 1 and editorial pass 2);
-    ``None`` means :data:`DEFAULT_CONCURRENCY`. ``job_timeout`` (seconds)
+    ``None`` means the book's ``review_concurrency``, else
+    :data:`DEFAULT_CONCURRENCY`. ``job_timeout`` (seconds)
     replaces the CLI's per-job ceiling in both waves; ``None`` keeps it. A sweep
     cut off part-way resumes on the next call: drafts whose prompt is unchanged
     are kept, not re-run.
@@ -296,8 +312,8 @@ def run(
     bad = _bad_concurrency(concurrency) or _bad_job_timeout(job_timeout)
     if bad:
         return {"status": "error", "error": bad}
-    width = concurrency or DEFAULT_CONCURRENCY
     project_dir = Path(project_dir)
+    width, _width_source = _width(project_dir, concurrency)
     p = plan(project_dir, judges=judges)
     prof = _profile(project_dir, cli, worker_model, effort)
     if p["nothing_to_do"]:

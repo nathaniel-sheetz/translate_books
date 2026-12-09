@@ -100,13 +100,59 @@ python scripts/harness.py config-set --project projects/<slug> \
 └──────────────────────────────────────────────────────────────────────────┘
 ```
 
-**Universal approval invariant:** approvals never cascade. Approving the style guide or
-glossary does **not** authorize translation. There is exactly one paid step (`translate` /
-API footnotes translate); it needs its own fresh, explicit `--yes` after a separate-turn
-approval. Stage-specific STOP beats (style-guide G1/G2/G3, **4B-backend three-way**, cost
-hard-stop, spawn-mode, **redo gate**) live in the reference files — load those when that stage runs.
-When `backend` is unset, load `references/translate-workers.md` and run its **three-option**
-gate (API / subagent / headless) — never invent a binary "API vs subagent."
+## Gates and defaults
+
+How much runs unasked is set by the operator's **defaults file**
+(`prompts/harness_defaults.json`, else `prompts/harness_defaults.example.json`).
+`harness.py defaults --apply` pins it on a book as the config snapshot `defaults_applied`,
+and `status.defaults.flow` is what you obey: a key that is `ask` means the gate in the
+reference file runs exactly as written, and any other value means its "When
+`flow.<key>` is not `ask`" paragraph applies. There is no skill flag. With the manual file,
+every gate below stands as before. `references/defaults.md` holds Gate 0 (the decision
+sheet) and the gate map.
+
+**Approvals cascade only where `flow` says so, and only as the gate text announced.**
+Without a flow key, approving the style guide or glossary does **not** authorize
+translation. With `glossary_approval_starts_sample: true`, the glossary gate says in so many
+words what approving it starts ("Approving also translates chapters 1–4 on headless
+`claude-sonnet-5-5`, then runs the book review"), and only that is authorized.
+
+**Never configurable, whatever the file says:**
+- the approvals of the address map, the style guide and the glossary;
+- the review board (book-review's picks page);
+- the gate before translating the rest of the book;
+- any **metered-API** spend: on `backend: api` the cost hard-stop stays its own
+  separate-turn `--yes` (`references/translate-api.md`), and so does API footnotes translate;
+- a destructive redo (the R-2 gate, `references/retranslate.md`);
+- a hand edit (`references/edits.md`).
+
+**You still review every step.** Running a beat unasked doesn't mean running it unread. Read
+each payload, the drafts and the warnings as you would at a gate. Hold everything that wants
+the user for the **next** gate, and list it there under two headings:
+- **Needs your OK:** proposed hand edits, redos (coverage warnings, a bad chunk), and any
+  change to an approved artifact. Ask for that permission at the existing gate instead of
+  stopping for it.
+- **Close calls:** auto-answered questions you were unsure of, `REVIEW:` lines, detector
+  false alarms you answered "not applicable", and `divergence` rows.
+
+**Stop everything and ask** (end the turn, whatever `flow` says) on:
+- a fatal or error payload that persists after one retry;
+- a failed subscription preflight;
+- a chunk still failing after 3 re-spawns;
+- a wave whose estimate exceeds `limits` (`max_auto_jobs`, `max_auto_wall_minutes`, or
+  `wall.fits_background_cap: false`);
+- a validation error still unresolved after 3 re-drafts;
+- anything you judge would change the meaning of an approved artifact.
+
+Run long waves (`translate-fanout`, the judge sweep) in the background, and carry on from
+the completion notification without asking while `flow` says auto. Log every decision taken
+from the defaults rather than from the user:
+`log-event --event auto_decision --data '{"beat":"<beat>","decision":"<what>","source":"defaults"}'`.
+
+Stage-specific STOP beats (style-guide G1/G2/G3, **4B-backend three-way**, cost hard-stop,
+spawn-mode, **redo gate**) live in the reference files; load those when that stage runs. When
+`backend` is unset and not pinned, load `references/translate-workers.md` and run its
+**three-option** gate (API / subagent / headless). Never invent a binary "API vs subagent".
 
 ## Pipeline overview
 
@@ -141,8 +187,13 @@ needed. **Redoing chapters that already have translations is NOT a re-run of the
 1. `python scripts/harness.py status --project <slug>` (or omit `--project` only when
    starting fresh — then there is no project yet → `references/setup.md`).
 2. `Read` `.harness/last_output.json` — note `stage`, `next`, `artifacts`, `backend`,
-   `footnotes_decision`, `address_map_decision`, `suggested_reference`, `spawn_plan`, `epubs`.
-3. Consult the ROUTER table; **Read only the matching reference file(s)**.
+   `footnotes_decision`, `address_map_decision`, `suggested_reference`, `spawn_plan`, `epubs`,
+   `defaults`.
+3. If `defaults.gate0` is true, run Gate 0 first (`references/defaults.md`): the decision
+   sheet, which the user confirms once per book. It is false on a pinned book, on a book with
+   translated chunks (then `gate0_optional` is set instead: offer it only if the user asks), and
+   when the file decides nothing (manual mode). Then consult the ROUTER table; **Read only the
+   matching reference file(s)**.
 4. Never hand-roll a loop over `chunks/*.json` — `status` / `translate-prepare` answer
    what's left. Past runs: `runs --project <slug>`.
 5. **After a compaction**, re-run steps 1–2 before anything else. The summary's memory
@@ -158,6 +209,7 @@ needed. **Redoing chapters that already have translations is NOT a re-run of the
 | You want to… | Signal (`status` / config / files) | Load |
 |---|---|---|
 | Start / ingest a book | no `project.json` / no project yet | `references/setup.md` |
+| Show the decision sheet / pin the defaults (Gate 0) | `status.defaults.gate0` true, or the user wants a pre-made decision changed | `references/defaults.md` |
 | Offer / draft the address map | `style.json` missing **and** `address_map_decision` unset | `references/address-map.md` |
 | Draft or revise the style guide | `style.json` missing/stale | `references/style-guide.md` |
 | Draft or revise the glossary | `glossary.json` missing | `references/glossary.md` |

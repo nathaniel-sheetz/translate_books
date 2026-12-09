@@ -15,9 +15,16 @@ translate token-free; the dollar figure from `chunk`/`cost` is the **metered-API
 Headless *proves* this rather than assuming it: the launcher scrubs metered credentials from the
 child env and the wave refuses to start unless the CLI confirms a subscription login.
 
+> **Pinned by the defaults file?** `harness.py defaults --apply` writes `backend`,
+> `worker_model`, `worker_thinking`, `parallelism` / `parallel_window` / `batch_size` and
+> `headless_effort_translate` into the book's config whenever the file gives them a value other
+> than `ask`. The user confirmed them at Gate 0 (`references/defaults.md`). Each gate below
+> that one of these settles is skipped: 4B-backend, 4B-0b and 4B-0c. 4B-0 follows
+> `flow.sample_size`. Read `status.defaults` and the config instead of asking.
+
 **4B-backend. STOP — three-way backend gate (ask once, then save).** *Before* any review batch,
-spawn-mode, or translation. **Skip** only when `config.backend` is already set (resume) and the
-user is not asking to change it.
+spawn-mode, or translation. **Skip** only when `config.backend` is already set (resume, or pinned
+at Gate 0) and the user is not asking to change it.
 
 Show the conditional API dollar estimate from chunking for context, then **AskUserQuestion with
 exactly three predefined options** (include the ~$X figure in the API label):
@@ -61,6 +68,10 @@ accept it, give a different range, or choose **all chapters in one go**. END you
 Record the choice as `<set>` (a `--chapters` spec like `1-6`, or "all" = omit `--chapters`).
 The batch doubles as the **book-review canary** (4B-e2): systemic problems it surfaces are fixed
 before the rest of the book is translated.
+
+**When `flow.sample_size` is not `ask`**, don't stop. `recommended` is the concrete 10–20% range
+(and that range was already named on the Gate 0 sheet), `all` omits `--chapters`, and a spec is
+used as written.
 
 **4B-0b. STOP — spawn-mode gate (ask once, then save).** *Immediately after* the batch is chosen and
 **before any translation**, ask via AskUserQuestion how workers should be spawned.
@@ -129,6 +140,14 @@ instead of making you scan the manifest for `preamble_path`: `{entries, split, f
 `split < entries` those chunks send the full prompt uncached, and a `hint` appears with the command
 that fixes it. Do not skip this on a headless run — a 28-chunk book once cached exactly one chunk and
 nobody noticed until the usage log was read afterwards.
+
+**4B-b folds into an earlier gate under the defaults.** For the **sample**, when
+`flow.glossary_approval_starts_sample` is true, the glossary gate showed this `usage_summary`
+and its approval is this approval: spawn in the same turn. For **the rest of the book**, the
+sample review's board gate (4B-f) shows the rest's `usage_summary`, and its "go" is this approval.
+In both cases you still stop here if the prepared wave differs from what the gate showed (other
+chapters, model, mode or effort, or a job count past `limits.max_auto_jobs`). Never fold it on
+`backend: api`.
 
 **4B-b. STOP — usage gate. END THE TURN.** The subagent analog of the cost gate: no dollars, but
 spawning N workers consumes real subscription/rate usage. Show the `usage_summary` ("N workers on
@@ -412,6 +431,12 @@ no-op:** the chunk's old `.draft.txt` is still on disk, so `translate-fanout` sk
 `position` is relative to the chunk: `tail` on a non-final chunk means the drop sits on a
 chunk seam, the most common shape; `full` means the entire chunk was unclaimed.
 
+**During an unattended stretch** (the flow is carrying you from the glossary gate to the board),
+don't stop for coverage warnings. Read the Spanish first: the English splitter breaks at "Mr.",
+so a warning can be false. List every real one under **Needs your OK** at the next gate as a
+proposed `retranslate` of that chunk. A redo is destructive, so it waits for that gate's approval
+and then goes through `references/retranslate.md`.
+
 To also show a sample **in chat** (a quick EN→ES gut-check before spending the rest), use the read-back
 command — never read `.harness/translate/*.draft.txt` (consumed/empty after commit) or hand-parse the
 chunk files:
@@ -430,13 +455,28 @@ batch, or new translations on a finished book), `suggested_reference` is
 `references/book-review.md`: load it before 4B-f. It runs every judge over the new chapters and reports
 systemic problems that are cheaper to fix now, such as a glossary entry that never reached the translator
 or a style guide that contradicts the address map. If the user declines, `book_review.py skip` records
-that and the router moves on.
+that and the router moves on. With `flow.book_review_after_sample: auto` (or `book_review_after_full`
+on a finished book) it starts without asking. `references/book-review.md` says which stops remain.
 
 **4B-f. Translate the rest (if a subset was done).** If you only did a review batch, prompt the user to
 translate the **remaining** chapters now, noting the **same spawn mode/window as before** will be used
 (it is saved — you can omit `--parallelism`/`--window`). On yes, repeat 4B-a → 4B-e for the remaining
 `--chapters` range. When the whole book is translated, continue (`references/footnotes.md` if footnotes were imported,
 then `references/epub.md` — combine + EPUB).
+
+This gate always stops. When the sample's book review ran, it is the **same** turn as that
+review's board (Gate 4 in `references/defaults.md`). Before handing over the board, run
+`translate-prepare --brief` for the remaining chapters (free) and present, in one message:
+- the board `url` and its highlights;
+- **Needs your OK** (held redos and hand edits);
+- **Close calls**;
+- **What approving starts**: the remaining chapters, the same backend/model/mode/effort, their
+  `usage_summary`, and the final book review that follows.
+
+The user's reply after approving on the page ("applied; go") then covers applying the board, the
+held items they approved, and the rest's 4B-b. Apply the board **before** fanning out the rest,
+so the fixed glossary and style guide reach those chunks: re-run `translate-prepare` after
+applying, since the prompts changed.
 
 Then continue exactly as the API path does — **`references/footnotes.md` if footnotes were imported**, then `references/epub.md`
 (combine + EPUB).

@@ -65,7 +65,15 @@ python scripts/harness.py glossary commit --project projects/<slug>
 This guards the proposals, builds + saves `glossary.json`, and validates it; it prints the full
 `terms` list. If it prints a VALIDATION ERROR, fix the entries it names and re-run `commit` (cap ~3).
 
-**STOP — approval beat.** Do all of the following, in this order:
+**When `flow.glossary_approval_starts_sample` is true** (`status.defaults.flow`), this gate also
+approves the sample. Before presenting it, run the free steps so the sample plan is real:
+`difficulty`, then `chunk` (`references/chunk.md`), then `translate-prepare --brief --chapters
+<sample>`. The pinned backend, model, spawn mode and effort are already in config. Take
+`<sample>` from `flow.sample_size`: `recommended` means 10–20% of the chapters as a concrete
+range. None of these steps spends anything. If the backend is `api`, skip this. The metered cost
+gate always stays its own turn, and this gate approves the glossary only.
+
+**STOP — approval beat.** This gate always stops. Do all of the following, in this order:
 - **Show the full list of glossary terms** (use the `terms` the command printed) — render every
   `english → translation` pair with type/context so the user can scan the actual decisions. Give
   `note` and `aliases` columns of their own, so the user approves what the translator will
@@ -89,6 +97,22 @@ This guards the proposals, builds + saves `glossary.json`, and validates it; it 
     applies every approved form across the whole map and reports each substitution), read the
     draft it writes, then `address-map commit`. Do **not** hand-write the substitutions — the
     ordering is load-bearing (`Bambi's mother` before `Bambi`). See `references/address-map.md`.
+- **When the gate also starts the sample**, add the "what ran / Needs your OK / Close calls /
+  What approving starts" lines from `references/defaults.md`. The last one names the chapters,
+  the backend, model, spawn mode and effort, the `usage_summary`, `cache_split` if it is not fully
+  split, and that the book review runs next and stops at its board. End the turn in **plain
+  text** with three choices:
+  - **Approve + translate the sample**;
+  - **Approve the glossary only** (stop before translating);
+  - **Reject & talk it through**.
+
+  Typed swaps count as approve-with-changes **plus** the sample. Apply the swaps and re-commit.
+  Then re-run `translate-prepare --brief --chapters <sample>`, which re-renders the prompts with
+  the new glossary (re-run `difficulty` + `chunk` first only when the edits add or remove many
+  terms). Then go straight to the fan-out (`references/translate-workers.md` 4B-c). That turn
+  counts as the 4B-b usage approval for the sample. Log
+  `log-event --event approval --data '{"beat":"glossary","decision":…,"starts_sample":true}'`.
+  Without the flag, the two-option question below applies unchanged.
 - **AskUserQuestion with exactly two predefined options** — **"Approve all"** (accept the list as-is
   and continue) and **"Reject & talk it through"** (open-ended: END the turn, discuss, then re-draft /
   re-run `commit` and re-present this gate). **In the question text, remind the user that to approve
@@ -120,6 +144,9 @@ book's names, and to pin the few names whose modern spelling differs. `prepare` 
 On every book, `commit` re-scores the dictionary findings of chunks already committed (`rescored`).
 A glossary added mid-book therefore clears stale name findings at once, and triage verdicts survive.
 
-> Approving the glossary approves **the glossary only**. It does NOT mean "start translating."
-> After approval you proceed to difficulty scoring + chunking (`references/chunk.md`) and then **stop again** at
-> the cost gate (`references/translate-api.md` / `references/translate-workers.md`). Do not jump to translate here.
+> Approving the glossary approves **the glossary only** unless the book's
+> `flow.glossary_approval_starts_sample` is true **and** the gate said, in its text, what approval
+> starts. Otherwise it does NOT mean "start translating". After approval you proceed to difficulty
+> scoring + chunking (`references/chunk.md`) and then **stop again** at the cost gate
+> (`references/translate-api.md` / `references/translate-workers.md`). Do not jump to translate here.
+> On `backend: api` the flag never applies.

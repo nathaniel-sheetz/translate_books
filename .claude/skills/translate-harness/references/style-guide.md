@@ -50,6 +50,20 @@ custom string for genuinely off-menu rules).
 (A 0-based numeric index still works for back-compat, but the `id` is safer — no position counting.)
 Only then continue to 1c.
 
+**When `flow.style_questions` is `accept_recommended`** (`status.defaults.flow`), G1 and G2 don't
+stop. Write the answers yourself and keep a list of them for G3:
+- a question with `prefilled` keeps that id;
+- any other question takes the option you would recommend, and you note why in a few words;
+- a feature-detected question you judge a false alarm (the detector caught one passage that isn't
+  the feature) is answered "not applicable to this book", and you note the passage;
+- a question you can't call with confidence is still answered with your best pick, and marked a
+  **close call** with the alternative.
+
+**One exception still stops here:** a new editorial-policy question with real impact on the
+whole book and no house rule or sibling answer behind it (for example how to render a period's
+ethnic framing the house has never ruled on). Ask that one question alone and END the turn.
+Everything else waits for G3.
+
 **1c. Generate the LLM-driven follow-up questions, then STOP to ask them.** First draft them —
 you are the LLM:
 ```bash
@@ -64,6 +78,9 @@ series guide section already settles it.
 ```bash
 python scripts/harness.py style-guide commit-followups --project projects/<slug>
 ```
+Under `accept_recommended`, draft every follow-up **with** the option you recommend, since
+you will answer it yourself. Then handle the follow-ups the way G1 says above, without stopping.
+
 **STOP — G2: ask the printed `new_questions` and WAIT.** Present them in chat, **END your turn**,
 and wait for the user's answers (same rule — do not answer them for the user). Only after the
 user responds, **rewrite `answers_path` with the full answer set** (prior answers + the new
@@ -130,7 +147,11 @@ guide and echoes it back as `light_content`, with `light_source` naming where it
 `draft` (the light-draft file had content) or `derived` (it was absent, so `commit` distilled
 one from the guide — reliable on dialect, hit-or-miss on tone).
 
-**1e. STOP — G3: approval beat.** Present the final style guide. Then, in one line, say the light
+**1e. STOP — G3: approval beat.** This gate always stops. If G1/G2 were auto-answered, put
+first a table of **every** answer you wrote: question, answer, why, and whether it was a close
+call (with the alternative). The user flips any of them here as approve-with-changes, and a
+flip that changes the guide means re-drafting the affected section before committing. Then
+present the final style guide. Then, in one line, say the light
 style guide was saved too and quote `light_content` verbatim — if `light_source` is `derived`,
 say it was auto-generated and can be corrected. This is a mention, **not a second gate**: it
 rides on the same approval question. Then **AskUserQuestion with exactly

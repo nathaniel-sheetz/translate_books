@@ -21,6 +21,27 @@ rule the translator keeps missing. Each of those is one upstream fix. After the
 canary batch, fixing it costs a glossary or style-guide edit. After the whole
 book, it costs a re-translation.
 
+## Under the defaults file
+
+`status.defaults.flow` decides the consent stops. `book_review_after_sample` covers the canary
+and `book_review_after_full` the finished book:
+
+- **`auto`**: tell the book-review skill the sweep is pre-approved. It runs `judge --estimate`,
+  then `judge --yes` in the same turn, as long as the estimate is inside the book's `limits`
+  (jobs ≤ `max_auto_jobs`, projected wall ≤ `max_auto_wall_minutes`, `wall.fits_background_cap`
+  true). Outside them it stops and shows the estimate, as it always did. The sweep's CLI, model
+  and width come from the book's `review_*` keys, so pass no `--cli` / `--worker-model` /
+  `--concurrency` unless the user asked. With `flow.synthesis: auto` the synthesis consent is
+  skipped the same way; with `skip`, stop after the coded report and hand over its findings at
+  the board gate instead.
+- **`skip`**: `--apply` already turned the router key off. Nothing runs.
+- **`ask`**: as below.
+
+The **board** always stops. After the sample, it is also the gate for the rest of the book
+(`references/translate-workers.md` 4B-f). After the finished book, it is the final gate:
+with `flow.footnotes_translate` / `flow.epub_after_final_review` on `auto`, footnotes and the
+EPUB follow once the board is applied.
+
 ## Declining
 
 The judge sweep spends subscription tokens and needs consent. If the user

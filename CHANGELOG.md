@@ -2,6 +2,20 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.0.0] - 2026-12-08
+
+### Added
+- **Harness defaults: decide once how much of a translate-harness run proceeds unasked.** A per-user `prompts/harness_defaults.json` (gitignored) pins the choices made for every book: the translate backend, CLI, model, effort and parallelism; the review stack's CLI, model and width; and the sample size. It also says which gates the skill may pass through on its own, such as the style-guide questions, starting the sample when the glossary is approved, and the book review after a wave. `limits` caps how many jobs and minutes an auto step may spend before it asks. A fresh clone reads `prompts/harness_defaults.example.json`, in which everything is `ask`, so the skill behaves as before. `harness_defaults.semi-auto.example.json` is the recipe for a run with a handful of gates. Logic in `src/harness/defaults.py`.
+  - **`harness.py defaults --project <slug>`** shows the decision sheet: one row per key, with its value, where it came from, and what the book holds now. **`--apply`** pins it on the book through the ordinary config keys and stores the snapshot as `defaults_applied`. **`--set section.key=value`** overrides a key for this book; **`--reset`** drops the snapshot and re-reads the file.
+  - **Gate 0** (`references/defaults.md`): `status.defaults.gate0` routes a new book with a pinning file to the decision sheet once. It never fires in manual mode or on a pinned book. On a book started before its defaults were pinned, it is only offered (`gate0_optional`).
+  - **A re-apply starts from the book's snapshot**, so editing the file never changes a book in flight. A config key the earlier apply wrote and the new one no longer pins is removed (`config_removals`), unless it was changed since with `config-set`.
+  - **A broken defaults file is an error, never a silent fallback**: `defaults`, `status` (as `error`) and `setup` all name the bad key. The validator refuses unknown keys, values of the wrong type, chapter 0 and descending ranges in the sample size, and model ids with shell metacharacters.
+  - **A new book takes its target language and locale from the file**, each unless you pass its flag to `setup`.
+- **Review pins: `review_headless_cli`, `review_worker_model`, `review_concurrency`** (book config keys, settable with `config-set` or `defaults --apply`). The judge sweep and the book-review synthesis run on the pinned review CLI and model when no `--cli` / `--worker-model` is passed. The model applies only when the wave runs on that CLI, so a Cursor model id never reaches Claude. The book-review sweep runs `review_concurrency` wide when no `--concurrency` is passed.
+
+### Changed
+- **The translate-harness skill reads `status.defaults`** at every gate the defaults can decide, and its reference files say what each `flow` value does there. The address-map, style-guide and glossary approvals, the review board, the gate before the rest of the book, metered-API spend, destructive redos and hand edits stay ungated by any setting.
+
 ## [0.90.0.0] - 2026-11-27
 
 ### Added

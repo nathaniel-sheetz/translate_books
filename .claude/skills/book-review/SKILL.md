@@ -46,6 +46,16 @@ Design and detector details: `docs/BOOK_REVIEW.md`.
   metered login and has no override.
 - **It never deletes a finding.**
 
+**Pre-approved by the harness defaults.** When translate-harness hands over a book whose
+`status.defaults.flow` has `book_review_after_sample` / `book_review_after_full` set to `auto`
+(and the matching wave is due), the consent stops in steps 2 and 5 are pre-approved. Run
+`judge --estimate`, check it against `status.defaults.limits` and `wall.fits_background_cap`,
+and if it fits, go on to `judge --yes` in the same turn. If it doesn't fit, stop at step 2 as
+written. Step 5 works the same way when `flow.synthesis` is `auto`. The board (step 6) always
+stops. The sweep's CLI, model and width come from the book's `review_headless_cli` /
+`review_worker_model` / `review_concurrency` (`effective.cli_source: review-config`), so pass
+no `--cli` / `--worker-model` / `--concurrency` unless the user asked for different ones.
+
 ## The CLI
 
 `python -X utf8 scripts/book_review.py <verb> --project <slug>` prints one JSON
