@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.1.1] - 2026-12-11
+
+### Fixed
+- **An unclosed `<p>` no longer takes the whole book out with the Gutenberg footer.** Python's `html.parser` does not close an open `<p>` at a following block tag, so one unclosed `<p>` on a title page (Gutenberg #37952) nests the rest of the book, footer included, inside itself, and the old marker strip deleted that element whole. `find_book_body` now cuts inside such an element: for the end marker, the marker's block and everything after it; for the start marker, the marker's block and everything before it. It does this only when the element holds more than 200 characters of book text that includes paragraphs or headings. A long credits line or transcriber's note in a header or footer `<pre>` still drops with it, and a marker split across text nodes keeps the old behaviour.
+
 ## [0.91.1.0] - 2026-12-09
 
 ### Added

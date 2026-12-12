@@ -519,3 +519,34 @@ class TestFindBookBody:
         assert "Produced by someone" not in text
         assert "START OF THIS" not in text
         assert "End of the Project" not in text
+
+    def test_license_after_a_nested_container_in_the_swallowing_p_is_cut(self):
+        html = (
+            f"<body>{_HEADER}<p>Title page<div>{_CHAPTERS}{_FOOTER}</div>"
+            "<p>More license</p></p></body>"
+        )
+        text = _body_text(html)
+        assert "CHAPTER 1" in text and "CHAPTER 3" in text
+        assert "More license" not in text
+        assert "End of the Project" not in text
+
+    def test_end_marker_written_straight_into_the_swallowing_p(self):
+        html = (
+            f"<body>{_HEADER}<p>Title<div>{_CHAPTERS}</div>"
+            "*** END OF THIS PROJECT GUTENBERG EBOOK A BOOK ***License</p></body>"
+        )
+        text = _body_text(html)
+        assert "CHAPTER 1" in text and "CHAPTER 3" in text
+        assert "END OF THIS" not in text
+        assert "License" not in text
+
+    def test_long_note_in_the_footer_pre_still_drops_with_it(self):
+        note = "Transcriber's note: " + "a spelling was silently corrected, " * 15
+        footer = (
+            f"<pre><span>{note}</span>"
+            "*** END OF THIS PROJECT GUTENBERG EBOOK A BOOK ***</pre>"
+        )
+        text = _body_text(f"<body>{_HEADER}{_CHAPTERS}{footer}</body>")
+        assert "CHAPTER 3" in text
+        assert "Transcriber's note" not in text
+        assert "END OF THIS" not in text
