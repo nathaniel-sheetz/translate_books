@@ -293,18 +293,97 @@ def find_book_body(soup: BeautifulSoup) -> Tag:
             break
 
     # Remove end marker and everything after it
+    end_inside = False
     if end_idx is not None:
-        for el in all_elements[end_idx:]:
+        cut = all_elements[end_idx:]
+        end_inside = _cut_inside(all_elements[end_idx], PG_END_MARKERS, keep="before")
+        if end_inside:
+            cut = all_elements[end_idx + 1:]
+        for el in cut:
             if hasattr(el, "decompose"):
                 el.decompose()
 
     # Remove start marker and everything before it
     if start_idx is not None:
-        for el in all_elements[: start_idx + 1]:
+        cut = all_elements[: start_idx + 1]
+        # One element can hold both markers only if it swallowed the book; if
+        # the end cut dropped it whole, there is nothing left to cut inside.
+        if (start_idx != end_idx or end_inside) and _cut_inside(
+            all_elements[start_idx], PG_START_MARKERS, keep="after"
+        ):
+            cut = all_elements[:start_idx]
+        for el in cut:
             if hasattr(el, "decompose"):
                 el.decompose()
 
     return body
+
+
+# A top-level element holding more than this much text on the book's side of a
+# PG marker has swallowed book content: html.parser does not close an open <p>
+# at a following block tag, so one unclosed <p> on a title page nests the rest
+# of the book, footer included, inside itself (Gutenberg #37952).
+_SWALLOWED_CHARS = 200
+
+
+def _cut_inside(top, markers: list[str], keep: str) -> bool:
+    """
+    Strip a PG marker from inside ``top`` when ``top`` also holds book text.
+
+    ``keep="before"`` (end marker) removes the marker's block and everything
+    after it in document order; ``keep="after"`` (start marker) removes the
+    marker's block and everything before it. Returns False, changing nothing,
+    when ``top`` is an ordinary marker element (the caller then drops it whole)
+    or the marker is split across text nodes.
+    """
+    if not isinstance(top, Tag):
+        return False
+    marker = next(
+        (s for s in top.find_all(string=True) if _contains_marker(str(s), markers)),
+        None,
+    )
+    if marker is None:
+        return False
+    # The marker's own block (the footer <pre>) goes with it, unless that block
+    # is the swallowing element itself.
+    block = marker.parent if marker.parent is not top else marker
+
+    def outside(node):
+        """Siblings of ``node`` and of each ancestor up to ``top``, on the far side."""
+        doomed = []
+        while node is not top:
+            sibs = node.next_siblings if keep == "before" else node.previous_siblings
+            doomed.extend(sibs)
+            node = node.parent
+        return doomed
+
+    def kept(node):
+        """Siblings of ``node`` and of each ancestor up to ``top``, on the book side."""
+        side = []
+        while node is not top:
+            sibs = node.previous_siblings if keep == "before" else node.next_siblings
+            side.extend(sibs)
+            node = node.parent
+        return side
+
+    book_side = kept(block)
+    book_text = "".join(
+        s.get_text() if isinstance(s, Tag) else str(s) for s in book_side
+    )
+    if len(book_text.strip()) <= _SWALLOWED_CHARS:
+        return False
+    # A swallowed book carries paragraphs and headings; a long credits line in
+    # the header <pre> does not, and keeps the old drop-it-whole behaviour.
+    structural = BLOCK_TAGS | HEADING_TAGS
+    if not any(
+        isinstance(s, Tag) and (s.name in structural or s.find(list(structural)))
+        for s in book_side
+    ):
+        return False
+    for sib in outside(block):
+        sib.extract()
+    block.extract()
+    return True
 
 
 # ---------------------------------------------------------------------------
