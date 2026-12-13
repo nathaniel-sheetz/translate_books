@@ -313,6 +313,145 @@ def test_epub_kwargs_build_libre_end_to_end(tmp_path):
     assert "CC BY-NC-SA 4.0" in _read(out)["copyright.xhtml"]
 
 
+# --- a modernized edition is not a translation --------------------------------
+
+def _modernize(project: Path) -> Path:
+    (project / ".harness").mkdir()
+    (project / ".harness" / "config.json").write_text(json.dumps({"task": "modernize"}),
+                                                      encoding="utf-8")
+    return project
+
+
+def _house(license_: dict) -> None:
+    book_metadata.PUBLISH_DEFAULTS_FILE.write_text(
+        json.dumps({**PUBLISH, "license": license_}), encoding="utf-8")
+
+
+def _libre_pages(project: Path) -> dict:
+    return _read(build_epub(project_path=project, target=LIBRE, **epub_kwargs(project)))
+
+
+@pytest.mark.parametrize("house, expected", [
+    # No statement_modernized in the house file: the built-in wording.
+    ({}, "Esta edición se publica bajo la licencia"),
+    ({"statement_modernized": "Edición libre, con licencia [{name}]({url})."},
+     "Edición libre, con licencia"),
+    # A wrong placeholder falls back to the edition wording, not the translation one.
+    ({"statement_modernized": "© {year}: licencia [{name}]({url})."},
+     "Esta edición se publica bajo la licencia"),
+])
+def test_modernized_libre_page_never_says_translation(tmp_path, house, expected):
+    project = _modernize(_project(tmp_path, edition=EDITION, translator="Ana Pérez",
+                                  front_matter={"title_page": True,
+                                                "translator_label": "Edición modernizada por"}))
+    _house({**LICENSE, **house})
+    files = _libre_pages(project)
+    assert expected in files["copyright.xhtml"] and "{year}" not in files["copyright.xhtml"]
+    assert "traducción" not in "".join(files.values()).casefold()
+
+
+def test_a_books_own_license_statement_wins_over_the_modernized_one(tmp_path):
+    project = _modernize(_project(tmp_path, edition=EDITION, license={
+        "statement": "Versión propia bajo [{name}]({url})."}))
+    _house({**LICENSE, "statement_modernized": "De la casa."})
+    notice = _libre_pages(project)["copyright.xhtml"]
+    assert "Versión propia bajo" in notice and "De la casa" not in notice
+
+
+def test_a_modernized_book_still_opts_out_of_the_license(tmp_path):
+    assert load_book_metadata(_modernize(_project(tmp_path, license=None)))["publish"]["license"] is None
+
+
+def test_a_translation_keeps_the_translation_statement_and_trl(tmp_path):
+    project = _project(tmp_path, edition=EDITION, translator="Ana Pérez")
+    _house({**LICENSE, "statement_modernized": "Esta edición."})
+    files = _libre_pages(project)
+    assert "Esta traducción se publica bajo la licencia" in files["copyright.xhtml"]
+    assert ">trl<" in _opf(files) and ">edt<" not in _opf(files)
+
+
+def test_a_modernizer_is_credited_as_editor_and_verify_expects_it(tmp_path):
+    project = _project(tmp_path, translator="Ana Pérez")
+    as_translation = build_epub(project_path=project, output_path=tmp_path / "old.epub",
+                                **epub_kwargs(project))
+    _modernize(project)
+    out = build_epub(project_path=project, **epub_kwargs(project))
+    assert read_opf(out)["contributors"] == [("Ana Pérez", "edt")]
+
+    def role_ok(epub_path):
+        return {c["check"]: c["ok"] for c in verify(project, epub_path)["checks"]}["contributor_role"]
+    assert role_ok(out) and not role_ok(as_translation)
+
+
+# --- the frontispiece ----------------------------------------------------------
+
+FRONTISPIECE = {"image": "images/front.jpg", "alt": "Un hombre «asomado» & dos niños"}
+
+
+def _illustrated(tmp_path: Path, **front_matter) -> Path:
+    project = _project(tmp_path, edition=EDITION, front_matter={
+        "title_page": True, "frontispiece": FRONTISPIECE, **front_matter})
+    (project / "images").mkdir()
+    (project / "images" / "front.jpg").write_bytes(b"jpeg")
+    (project / "edition_notice.json").write_text(
+        json.dumps({"heading": "Créditos", "body": "Texto."}), encoding="utf-8")
+    return project
+
+
+@pytest.mark.parametrize("target", [KINDLE, LIBRE])
+def test_frontispiece_opens_the_book_ahead_of_the_title_page(tmp_path, target):
+    project = _illustrated(tmp_path)
+    out = build_epub(project_path=project, target=target, **epub_kwargs(project))
+    files = _read(out)
+    assert read_opf(out)["spine"][:4] == [
+        "frontispiece.xhtml", "titlepage.xhtml", "copyright.xhtml", "nav.xhtml"]
+    assert 'src="images/front.jpg"' in files["frontispiece.xhtml"]
+    assert "Un hombre «asomado» &amp; dos niños" in files["frontispiece.xhtml"]
+    assert "frontispiece.xhtml" not in files["nav.xhtml"]
+    checks = {c["check"]: c["ok"] for c in verify(project, out, target=target)["checks"]}
+    assert checks["frontispiece"] and checks["title_page_first"] and checks["edition_notice"]
+
+
+def test_frontispiece_a_chapter_also_uses_is_embedded_once(tmp_path):
+    project = _illustrated(tmp_path)
+    with (project / "chapters" / "chapter_01.txt").open("a", encoding="utf-8") as fh:
+        fh.write("\n\n[IMAGE:images/front.jpg]")
+    out = build_epub(project_path=project, **epub_kwargs(project))
+    with zipfile.ZipFile(out) as zf:
+        assert sum(n.endswith("images/front.jpg") for n in zf.namelist()) == 1
+    assert _opf(_read(out)).count('href="images/front.jpg"') == 1
+
+
+def test_frontispiece_without_a_title_page(tmp_path):
+    project = _illustrated(tmp_path, title_page=False)
+    out = build_epub(project_path=project, **epub_kwargs(project))
+    assert read_opf(out)["spine"][:2] == ["frontispiece.xhtml", "copyright.xhtml"]
+
+
+@pytest.mark.parametrize("value, message", [
+    ({"image": "images/gone.jpg"}, "does not exist"),
+    ({"image": "images/../project.json"}, "images/ folder"),
+    ({"image": "project.json"}, "images/ folder"),
+    ({"alt": "sin imagen"}, "must be"),
+    ({"image": "images/front.jpg", "alt": 3}, "must be"),
+    ("images/front.jpg", "must be"),
+])
+def test_a_bad_frontispiece_stops_the_build(tmp_path, value, message):
+    project = _illustrated(tmp_path, frontispiece=value)
+    with pytest.raises(ValueError, match=message):
+        build_epub(project_path=project, **epub_kwargs(project))
+
+
+def test_verify_catches_a_build_made_before_the_frontispiece_was_set(tmp_path):
+    project = _illustrated(tmp_path, frontispiece=None)
+    old = build_epub(project_path=project, **epub_kwargs(project))
+    _set = json.loads((project / "project.json").read_text(encoding="utf-8"))
+    _set["front_matter"]["frontispiece"] = FRONTISPIECE
+    (project / "project.json").write_text(json.dumps(_set), encoding="utf-8")
+    checks = {c["check"]: c["ok"] for c in verify(project, old)["checks"]}
+    assert not checks["frontispiece"] and checks["title_page_first"]
+
+
 # --- the KDP verify net ------------------------------------------------------
 
 def test_verify_passes_kindle_and_rejects_libre(tmp_path):

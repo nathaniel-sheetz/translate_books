@@ -20,6 +20,10 @@ lacks a key builds without it, exactly as before.
 ``prompts/publish_defaults.json`` (gitignored; the tracked ``.example`` twin is
 the fallback), with a book's own ``project.json`` ``license`` over the house one.
 
+A book in modernize mode (``.harness/config.json`` ``task``) is an edition of an
+old Spanish text, not a translation: its license line says so and its
+``translator`` is credited as editor (``translator_role``).
+
 ``load_site_metadata`` reads the fields only the mislibrosvivos.com book page
 uses -- ``forms``, ``adaptations``, ``parent_notes`` -- and is kept apart from
 ``load_book_metadata`` because they never go into either EPUB.
@@ -34,6 +38,8 @@ import re
 import unicodedata
 from pathlib import Path
 from typing import Any, Optional
+
+from src.modernize.mode import is_modernize
 
 PROJECT_FILE = "project.json"
 TRANSLATOR_NOTE_FILE = "translator_note.json"
@@ -116,18 +122,25 @@ def load_publish_defaults() -> dict[str, Any]:
     return {}
 
 
-def _publish_settings(project: dict[str, Any]) -> dict[str, Any]:
-    """``{license, site, edition_label}`` for one book.
+def _publish_settings(project: dict[str, Any], *, modernized: bool = False) -> dict[str, Any]:
+    """``{license, site, edition_label, modernized}`` for one book.
 
     A book's ``license`` key replaces the house license field by field; set to
     ``null`` or ``{}`` it opts the book out. ``license`` is ``None`` when there
-    is no license name to state.
+    is no license name to state. A ``modernized`` book states
+    ``statement_modernized`` in place of the house ``statement`` (blank leaves
+    the builder's own wording); a ``statement`` of the book's own still wins.
     """
     house = load_publish_defaults()
     license_ = house.get("license") if isinstance(house.get("license"), dict) else {}
+    own_statement = ""
     if "license" in project:
         own = project.get("license")
         license_ = {**license_, **own} if isinstance(own, dict) and own else {}
+        own_statement = _text(own.get("statement")) if isinstance(own, dict) else ""
+    if modernized and license_:
+        license_ = {**license_,
+                    "statement": own_statement or _text(license_.get("statement_modernized"))}
     if not _text(license_.get("name")):
         license_ = None
     site = house.get("site") if isinstance(house.get("site"), dict) else {}
@@ -135,6 +148,7 @@ def _publish_settings(project: dict[str, Any]) -> dict[str, Any]:
         "license": license_,
         "site": {"url": _text(site.get("url")), "feedback_url": _text(site.get("feedback_url"))},
         "edition_label": _text(house.get("edition_label")) or _DEFAULT_EDITION_LABEL,
+        "modernized": modernized,
     }
 
 
@@ -206,6 +220,7 @@ def load_book_metadata(project_dir: Path) -> dict[str, Any]:
     elif not isinstance(subjects, list):
         subjects = []
     front_matter = project.get("front_matter")
+    modernized = is_modernize(harness)
     note_heading, note_body = _note(project_dir / TRANSLATOR_NOTE_FILE)
     notice_heading, notice_body = _note(project_dir / EDITION_NOTICE_FILE)
     about_heading, about_body = _note(project_dir / ABOUT_BOOK_FILE)
@@ -227,6 +242,7 @@ def load_book_metadata(project_dir: Path) -> dict[str, Any]:
         "author": author,
         "language": language or "es",
         "translator": translator,
+        "translator_role": "edt" if modernized else "trl",
         "description": _text(project.get("description")),
         "rights": _text(project.get("rights")),
         "source_title": _text(project.get("source_title")),
@@ -243,7 +259,7 @@ def load_book_metadata(project_dir: Path) -> dict[str, Any]:
         "edition": _edition(project.get("edition")),
         "site_slug": _site_slug(_text(project.get("site_slug"))) or slugify(title)
                      or project_dir.name,
-        "publish": _publish_settings(project),
+        "publish": _publish_settings(project, modernized=modernized),
     }
 
 

@@ -90,6 +90,8 @@ _EMPTY_LINK_RE = re.compile(r'\[([^\[\]\n]+)\]\(\s*\)')
 _PAGE_VAR_RE = re.compile(r'\{\{(SITIO|COMENTARIOS)\}\}')
 _DEFAULT_EDITION_LABEL = 'Versión {version} ({status})'
 _DEFAULT_LICENSE_STATEMENT = 'Esta traducción se publica bajo la licencia [{name}]({url}).'
+# A modernize-mode book brings an old Spanish text up to date; it is not a translation.
+_DEFAULT_LICENSE_STATEMENT_MODERNIZED = 'Esta edición se publica bajo la licencia [{name}]({url}).'
 
 # Characters Windows reserves in a filename. ':' is the dangerous one here --
 # NTFS reads it as the alternate-data-stream separator, so a title like
@@ -468,6 +470,8 @@ sup.endnote-ref { vertical-align: super; font-size: 0.75em; line-height: 0; }
 sup.endnote-ref a { text-decoration: none; color: inherit; }
 p.endnote { text-indent: 0; margin: 0.4em 0; }
 p.endnote a { text-decoration: none; }
+section.frontispiece { margin: 0; padding: 0; text-align: center; }
+section.frontispiece img { max-width: 100%; max-height: 95vh; width: auto; height: auto; }
 section.titlepage { text-align: center; margin-top: 20%; }
 section.titlepage h1 { font-size: 1.8em; margin-bottom: 0.3em; }
 section.titlepage p { text-indent: 0; text-align: center; }
@@ -1031,6 +1035,15 @@ def title_page_to_xhtml(
     return _xhtml_page(title, body)
 
 
+def frontispiece_to_xhtml(title: str, image: str, alt: str = '') -> str:
+    """Render the frontispiece page: one picture, as large as the screen allows."""
+    return _xhtml_page(title, [
+        '<section class="frontispiece">',
+        f'<div class="image"><img src="images/{escape(Path(image).name)}" alt="{escape(alt)}"/></div>',
+        '</section>',
+    ])
+
+
 def part_page_to_xhtml(
     title: str,
     original_title: Optional[str] = None,
@@ -1435,6 +1448,7 @@ def build_epub(
     translator_note_heading: Optional[str] = None,
     translator_note_body: Optional[str] = None,
     translator: Optional[str] = None,
+    translator_role: str = 'trl',
     description: Optional[str] = None,
     rights: Optional[str] = None,
     source_title: Optional[str] = None,
@@ -1479,8 +1493,11 @@ def build_epub(
         translator_note_body: Body text for the translator note. If empty (or
                      becomes empty after stripping [IMAGE:...] placeholders),
                      no extra chapter is appended.
-        translator: Translator name. Emitted as a dc:contributor with
-                     opf:role="trl". Blank/whitespace is treated as omitted.
+        translator: Translator name. Emitted as a dc:contributor with the
+                     role ``translator_role``. Blank/whitespace is treated as
+                     omitted.
+        translator_role: MARC relator code for ``translator``: ``"trl"``
+                     (default), or ``"edt"`` for a modernized edition.
         description: Book synopsis (dc:description). Shown in most readers.
         rights: Copyright / license line (dc:rights).
         source_title: Original-language title of the work (dc:source).
@@ -1492,7 +1509,9 @@ def build_epub(
         front_matter: ``{"title_page": bool, "translator_label": str}``. With
                      ``title_page`` set, a generated title page opens the spine.
                      Absent means no generated front matter, so books that never
-                     opted in build exactly as before.
+                     opted in build exactly as before. ``frontispiece``
+                     (``{"image": "images/x.jpg", "alt": str}``) puts a
+                     full-page picture ahead of the title page.
         edition_notice_heading / edition_notice_body: The copyright /
                      edition-notice page, placed after the title page. Skipped
                      when the body is blank.
@@ -1537,17 +1556,21 @@ def build_epub(
     book, css_item = _new_book(
         identifier=f'translate-books-{project_path.name}',
         title=title, language=language, authors=[author],
-        translator=translator, description=description, rights=pub.rights,
+        translator=translator, translator_role=translator_role,
+        description=description, rights=pub.rights,
         sources=[source_title] if source_title else [],
         publisher=publisher, subtitle=subtitle, subjects=subjects, date=date,
         cover_path=_resolve_cover(project_path, cover_image),
     )
-    _embed_images(book, project_path, [text for _, text in ordered_chapters])
+    frontispiece = _load_frontispiece(project_path, pub.front_matter)
+    _embed_images(book, project_path, [text for _, text in ordered_chapters]
+                  + ([f'[IMAGE:{frontispiece.image}]'] if frontispiece else []))
     spine = _front_matter_items(
         book, css_item, title=title, language=language, subtitle=subtitle,
         author=author, translator=translator, publisher=publisher,
         front_matter=pub.front_matter, edition_notice_heading=edition_notice_heading,
         edition_notice_body=pub.notice_body, edition=pub.edition_label, markup=pub.markup,
+        frontispiece=frontispiece,
     )
 
     # Convert chapters to XHTML and add to book
@@ -1604,6 +1627,7 @@ def _new_book(
     language: str,
     authors: List[str],
     translator: Optional[str] = None,
+    translator_role: str = 'trl',
     description: Optional[str] = None,
     rights: Optional[str] = None,
     sources: Iterable[str] = (),
@@ -1634,11 +1658,11 @@ def _new_book(
         # Emit translator as dc:contributor (not dc:creator) so readers don't
         # show them as a co-author. "trl" is the MARC relator code for
         # "translator" and is the convention used by Calibre, Apple Books,
-        # and Kobo.
+        # and Kobo; a modernized edition passes "edt" (editor) instead.
         t = translator.strip()
         book.add_metadata('DC', 'contributor', t, {'id': 'translator'})
         book.add_metadata(
-            None, 'meta', 'trl',
+            None, 'meta', translator_role or 'trl',
             {'refines': '#translator', 'property': 'role', 'scheme': 'marc:relators'},
         )
         book.add_metadata(
@@ -1734,6 +1758,39 @@ def _embed_images(
     return len(embedded_images)
 
 
+class _Frontispiece(NamedTuple):
+    image: str  # project-relative, 'images/x.jpg'
+    alt: str
+
+
+def _load_frontispiece(
+    project_path: Path, front_matter: Optional[Dict[str, Any]],
+) -> Optional[_Frontispiece]:
+    """``front_matter.frontispiece`` (``{"image", "alt"}``), or ``None`` when unset.
+
+    Raises ``ValueError`` when it is malformed, points outside the project's
+    ``images/``, or names a file that is not there: a build that dropped the
+    picture without a word would look finished.
+    """
+    raw = (front_matter or {}).get('frontispiece')
+    if not raw:
+        return None
+    image = raw.get('image') if isinstance(raw, dict) else None
+    alt = raw.get('alt') if isinstance(raw, dict) else None
+    if not isinstance(image, str) or not isinstance(alt, (str, type(None))):
+        raise ValueError('project.json front_matter.frontispiece must be '
+                         '{"image": "images/<file>", "alt": "<text>"}')
+    image = image.strip()
+    path = project_path / image
+    images_root = (project_path / 'images').resolve()
+    if not _IMAGE_RE.fullmatch(f'[IMAGE:{image}]') or not path.resolve().is_relative_to(images_root):
+        raise ValueError(f'front_matter.frontispiece: {image!r} must be a file in the '
+                         f'project\'s images/ folder')
+    if not path.is_file():
+        raise ValueError(f'front_matter.frontispiece: {path} does not exist')
+    return _Frontispiece(image, (alt or '').strip())
+
+
 class _Publication(NamedTuple):
     markup: PageMarkup
     front_matter: Optional[Dict[str, Any]]
@@ -1789,11 +1846,13 @@ def _resolve_publication(
     if license_ and target in (license_.get('targets') or [LIBRE]):
         name = str(license_['name']).strip()
         values = {'name': name, 'url': (license_.get('url') or '').strip()}
+        default = (_DEFAULT_LICENSE_STATEMENT_MODERNIZED if publish.get('modernized')
+                   else _DEFAULT_LICENSE_STATEMENT)
         try:
-            statement = (license_.get('statement') or _DEFAULT_LICENSE_STATEMENT).format(**values)
+            statement = (license_.get('statement') or default).format(**values)
         except (KeyError, IndexError, ValueError):
             # A placeholder the house statement names wrongly must not fail every build.
-            statement = _DEFAULT_LICENSE_STATEMENT.format(**values)
+            statement = default.format(**values)
         carveout = (license_.get('scripture_carveout') or '').strip()
         if carveout and any(r.get('rows') for r in records):
             statement = f'{statement} {carveout}'
@@ -1851,15 +1910,25 @@ def _front_matter_items(
     edition_notice_body: Optional[str],
     edition: Optional[str] = None,
     markup: Optional[PageMarkup] = None,
+    frontispiece: Optional[_Frontispiece] = None,
 ) -> List[Any]:
-    """The generated title page and edition notice, as the opening of the spine.
+    """The frontispiece, title page and edition notice, as the opening of the spine.
 
-    Generated front matter (title page, then edition notice) opens the spine
-    ahead of the nav, so a reader goes cover -> title page. Neither is a TOC
-    entry: they are pages you turn past, not places you navigate to.
+    Generated front matter (frontispiece, title page, then edition notice) opens
+    the spine ahead of the nav, so a reader goes cover -> title page. None is a
+    TOC entry: they are pages you turn past, not places you navigate to.
     """
     spine: List[Any] = []
     front_matter = front_matter or {}
+    if frontispiece is not None:
+        picture_item = epub.EpubHtml(
+            uid='frontispiece', title=title, file_name='frontispiece.xhtml', lang=language,
+        )
+        picture_item.set_content(frontispiece_to_xhtml(
+            title, frontispiece.image, frontispiece.alt).encode('utf-8'))
+        picture_item.add_item(css_item)
+        book.add_item(picture_item)
+        spine.append(picture_item)
     if front_matter.get('title_page'):
         title_item = epub.EpubHtml(
             uid='titlepage', title=title, file_name='titlepage.xhtml', lang=language,
@@ -2205,7 +2274,7 @@ def build_collection_epub(
 ) -> CollectionBuildResult:
     """Build one EPUB from every member of a collection.
 
-    Spine: title page -> copyright -> nav -> Sobre este libro -> for each member, its part page
+    Spine: (frontispiece ->) title page -> copyright -> nav -> Sobre este libro -> for each member, its part page
     (a multi-chapter member only, unless ``part_page`` says otherwise) and its
     chapters, front matter included -> Notas -> the volume's translator note.
 
@@ -2277,8 +2346,9 @@ def build_collection_epub(
     book, css_item = _new_book(
         identifier=f'translate-books-{coll.slug}',
         title=title, language=language, authors=authors,
-        translator=meta.get('translator'), description=meta.get('description'),
-        rights=pub.rights,
+        translator=meta.get('translator'),
+        translator_role=meta.get('translator_role') or 'trl',
+        description=meta.get('description'), rights=pub.rights,
         sources=[originals[m.slug][0] for _, m, ordered, _, _ in gathered if ordered],
         publisher=meta.get('publisher'), subtitle=meta.get('subtitle'),
         subjects=meta.get('subjects'), date=meta.get('date'),
@@ -2288,12 +2358,17 @@ def build_collection_epub(
     for idx, member, ordered, _, _ in gathered:
         _embed_images(book, member.path, [text for _, text in ordered],
                       image_dir=f'images/w{idx:02d}')
+    # The volume's own picture; members keep theirs under images/wNN/, so no clash.
+    frontispiece = _load_frontispiece(collection_dir, pub.front_matter)
+    if frontispiece is not None:
+        _embed_images(book, collection_dir, [f'[IMAGE:{frontispiece.image}]'])
     spine = _front_matter_items(
         book, css_item, title=title, language=language, subtitle=meta.get('subtitle'),
         author=meta.get('author'), translator=meta.get('translator'),
         publisher=meta.get('publisher'), front_matter=pub.front_matter,
         edition_notice_heading=meta.get('edition_notice_heading'),
         edition_notice_body=pub.notice_body, edition=pub.edition_label, markup=pub.markup,
+        frontispiece=frontispiece,
     )
     spine.append('nav')
     about = _about_book_item(book, css_item, meta.get('about_book_heading'),
