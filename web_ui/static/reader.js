@@ -103,6 +103,12 @@
     let bookmark = null;
     let bookmarkIdx = null;
     let activeIdx = null;
+    // Page scroll position from just before a field in the sheet first took
+    // focus. The soft keyboard can scroll the page under the sheet, and the
+    // page does not scroll back when the keyboard closes; closeSheet() restores
+    // this. Null until a field takes focus, and always null on desktop, so any
+    // other close never scrolls.
+    let keyboardScrollY = null;
     let activeRepSubId = null; // sub_id of the annotation the classic single-slot UI targets
     let selectedAnnType = null;
 
@@ -544,6 +550,13 @@
         if (el) el.classList.add('active');
 
         activeIdx = alignment.es_idx;
+        // A new sentence starts with no keyboard scroll to undo, unless a field
+        // is still focused (the keyboard is up, so that saved position still holds).
+        const focused = document.activeElement;
+        if (!(focused && (focused.tagName === 'TEXTAREA' || focused.tagName === 'INPUT') &&
+              focused.closest('#bottom-sheet, #reader-sheet-v2'))) {
+            keyboardScrollY = null;
+        }
         // A fix left open on the previous sentence must not ride this one's Save.
         clearFix();
 
@@ -803,13 +816,7 @@
         annRemoveBtn.classList.remove('has-annotation');
     }
 
-    function closeSheet(scrollToIdx) {
-        // Remember which sentence to scroll to before closing
-        const targetIdx = scrollToIdx !== undefined ? scrollToIdx : activeIdx;
-        const targetEl = targetIdx !== null
-            ? content.querySelector(`[data-es-idx="${targetIdx}"]`)
-            : null;
-
+    function closeSheet() {
         bottomSheet.classList.remove('visible', 'expanded');
         sheetOverlay.classList.remove('visible');
         if (V2 && window.ReaderSheetV2) window.ReaderSheetV2.onClose();
@@ -824,16 +831,28 @@
         const warnRow = document.getElementById('save-warn-row');
         if (warnRow) warnRow.remove();
 
-        // Scroll the sentence to the top of the viewport so the reader
-        // can continue from where they left off.
-        // Wait for the sheet close transition (250ms) to finish first.
-        if (targetEl) {
-            setTimeout(() => {
-                const top = targetEl.getBoundingClientRect().top + window.scrollY - 60;
-                window.scrollTo({ top, behavior: 'instant' });
-            }, 280);
+        // The page stays where it is on close. Scrolling the tapped sentence to
+        // the top lost the reader's place after a stray tap below it, or a tap
+        // deep in a long sentence. The one exception: undo any scroll that the
+        // soft keyboard caused. Restore once now and once more after the 250ms
+        // close transition, when the keyboard is gone and the viewport is full height.
+        if (keyboardScrollY !== null) {
+            const y = keyboardScrollY;
+            keyboardScrollY = null;
+            window.scrollTo({ top: y, behavior: 'instant' });
+            setTimeout(() => window.scrollTo({ top: y, behavior: 'instant' }), 280);
         }
     }
+
+    document.addEventListener('focusin', e => {
+        // No soft keyboard on desktop, where the classic sheet focuses its field
+        // on open: saving here would undo the reader's own scrolling on close.
+        if (isDesktop || keyboardScrollY !== null) return;
+        const t = e.target;
+        if (!t || (t.tagName !== 'TEXTAREA' && t.tagName !== 'INPUT')) return;
+        if (!t.closest('#bottom-sheet, #reader-sheet-v2')) return;
+        keyboardScrollY = window.scrollY;
+    });
 
     function expandSheet() {
         bottomSheet.classList.add('expanded');
@@ -1360,7 +1379,7 @@
                 const remaining = reviewMap[esIdx] || [];
                 renderErrorsList(esIdx, remaining);
                 updateErrorsTabCount(remaining.length);
-                if (!remaining.length) closeSheet(esIdx);
+                if (!remaining.length) closeSheet();
             })
             .catch(() => {
                 if (itemEl) itemEl.querySelectorAll('button').forEach(b => { b.disabled = false; });
@@ -1402,7 +1421,7 @@
             const remaining = reviewMap[esIdx] || [];
             renderErrorsList(esIdx, remaining);
             updateErrorsTabCount(remaining.length);
-            if (!remaining.length) closeSheet(esIdx);
+            if (!remaining.length) closeSheet();
         };
 
         fetch(url, {
@@ -2838,6 +2857,9 @@
                 }
                 const orphans = body.orphaned_annotations || 0;
                 closeRemoveModal();
+                // The reload scrolls to its own sentence; the delayed restore in
+                // closeSheet() would land after it and pull the page back.
+                if (scrollAnchor) keyboardScrollY = null;
                 closeSheet();
                 loadAndRender(scrollAnchor).then(() => {
                     if (orphans > 0 && i.remove_orphans) {
@@ -3389,6 +3411,9 @@
                 const wasBookmarked = !!(retransCtx && retransCtx.row) &&
                     retransCtx.row.es_idx === bookmarkIdx;
                 closeRetransModal();
+                // The reload scrolls to its own sentence; the delayed restore in
+                // closeSheet() would land after it and pull the page back.
+                if (scrollAnchor) keyboardScrollY = null;
                 closeSheet();
                 // The reload brings the warning back on whichever sentence the
                 // realign left the flagged text in.
