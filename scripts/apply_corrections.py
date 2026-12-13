@@ -158,19 +158,14 @@ def main():
     else:
         print("\nSkipping realignment (--skip-align)")
 
-    # 5. Optionally rebuild EPUB
-    if args.rebuild_epub:
-        print("\nRebuilding EPUB:")
-        rebuild_epub(project_dir)
-
-    # 6. Archive applied corrections — write the full pre-dedupe list so
+    # 5. Archive applied corrections — write the full pre-dedupe list so
     # corrections_applied.jsonl keeps a complete audit trail of every Save,
     # each row stamped with whether it actually landed.
     archive_path = archive_applied_records(
         project_dir, stamp_status(raw_corrections, corrections, unapplied),
     )
 
-    # 7. Drain per-record. A correction that cannot be matched no longer holds
+    # 6. Drain per-record. A correction that cannot be matched no longer holds
     # its successfully applied siblings in the queue.
     still_pending = drain_corrections(project_dir, unapplied)
 
@@ -181,6 +176,17 @@ def main():
         for corr in unapplied:
             print(f"  {corr.get('chunk_id')} es_idx={corr.get('es_idx')}: {corr.get('original_es', '')[:70]!r}")
         print(f"{total_applied} applied correction(s) were drained from corrections.jsonl.")
+
+    # 7. Optionally rebuild EPUB. Last, so a build that fails (no edition, a missing
+    # frontispiece) cannot leave applied corrections queued and unarchived.
+    if args.rebuild_epub:
+        print("\nRebuilding EPUB:")
+        try:
+            rebuild_epub(project_dir)
+        except Exception as exc:  # noqa: BLE001 - the corrections are already in
+            print(f"ERROR: the corrections were applied, but the EPUB was not rebuilt: {exc}",
+                  file=sys.stderr)
+            sys.exit(1)
 
 
 if __name__ == "__main__":

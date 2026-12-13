@@ -63,8 +63,8 @@ def test_a_volume_frontispiece_comes_from_the_collection_folder(library, plumer)
     files = _read(build_collection_epub(coll.path).path)
     assert _spine(_text(files, ".opf"))[:3] == [
         "frontispiece.xhtml", "titlepage.xhtml", "copyright.xhtml"]
-    assert 'src="images/front.png"' in _text(files, "frontispiece.xhtml")
-    (picture,) = [n for n in files if n.endswith("/images/front.png")]
+    assert 'src="images/frontispiece/front.png"' in _text(files, "frontispiece.xhtml")
+    (picture,) = [n for n in files if n.endswith("/images/frontispiece/front.png")]
     assert files[picture] == PNG_A
 
 

@@ -471,6 +471,7 @@ sup.endnote-ref a { text-decoration: none; color: inherit; }
 p.endnote { text-indent: 0; margin: 0.4em 0; }
 p.endnote a { text-decoration: none; }
 section.frontispiece { margin: 0; padding: 0; text-align: center; }
+section.frontispiece div.image { margin: 0; }
 section.frontispiece img { max-width: 100%; max-height: 95vh; width: auto; height: auto; }
 section.titlepage { text-align: center; margin-top: 20%; }
 section.titlepage h1 { font-size: 1.8em; margin-bottom: 0.3em; }
@@ -493,6 +494,9 @@ p.partpage-author { font-size: 1.1em; margin-top: 1.2em; }
 """
 
 _DEFAULT_TRANSLATOR_LABEL = "Traducción de"
+_DEFAULT_TRANSLATOR_LABEL_MODERNIZED = "Edición modernizada por"
+# Where the EPUB keeps the frontispiece picture, apart from every other image.
+_FRONTISPIECE_DIR = "images/frontispiece"
 _DEFAULT_EDITION_NOTICE_HEADING = "Créditos"
 
 
@@ -1039,7 +1043,8 @@ def frontispiece_to_xhtml(title: str, image: str, alt: str = '') -> str:
     """Render the frontispiece page: one picture, as large as the screen allows."""
     return _xhtml_page(title, [
         '<section class="frontispiece">',
-        f'<div class="image"><img src="images/{escape(Path(image).name)}" alt="{escape(alt)}"/></div>',
+        f'<div class="image"><img src="{_FRONTISPIECE_DIR}/{escape(Path(image).name)}"'
+        f' alt="{escape(alt)}"/></div>',
         '</section>',
     ])
 
@@ -1563,8 +1568,8 @@ def build_epub(
         cover_path=_resolve_cover(project_path, cover_image),
     )
     frontispiece = _load_frontispiece(project_path, pub.front_matter)
-    _embed_images(book, project_path, [text for _, text in ordered_chapters]
-                  + ([f'[IMAGE:{frontispiece.image}]'] if frontispiece else []))
+    _embed_images(book, project_path, [text for _, text in ordered_chapters])
+    _embed_frontispiece(book, project_path, frontispiece)
     spine = _front_matter_items(
         book, css_item, title=title, language=language, subtitle=subtitle,
         author=author, translator=translator, publisher=publisher,
@@ -1783,12 +1788,28 @@ def _load_frontispiece(
     image = image.strip()
     path = project_path / image
     images_root = (project_path / 'images').resolve()
-    if not _IMAGE_RE.fullmatch(f'[IMAGE:{image}]') or not path.resolve().is_relative_to(images_root):
+    # group(1) != image: a second ':' would be read as alt text, naming another file.
+    placeholder = _IMAGE_RE.fullmatch(f'[IMAGE:{image}]')
+    if (not placeholder or placeholder.group(1) != image
+            or not path.resolve().is_relative_to(images_root)):
         raise ValueError(f'front_matter.frontispiece: {image!r} must be a file in the '
                          f'project\'s images/ folder')
     if not path.is_file():
         raise ValueError(f'front_matter.frontispiece: {path} does not exist')
+    if not _image_media_type(path.name).startswith('image/'):
+        raise ValueError(f'front_matter.frontispiece: {image!r} is not an image file')
     return _Frontispiece(image, (alt or '').strip())
+
+
+def _embed_frontispiece(
+    book: epub.EpubBook, project_path: Path, frontispiece: Optional[_Frontispiece],
+) -> None:
+    """Embed the picture in a folder of its own: chapter images are kept by
+    basename, and the cover is ``images/<name>``, so a shared name would put one
+    picture in the other's place."""
+    if frontispiece is not None:
+        _embed_images(book, project_path, [f'[IMAGE:{frontispiece.image}]'],
+                      image_dir=_FRONTISPIECE_DIR)
 
 
 class _Publication(NamedTuple):
@@ -1813,7 +1834,8 @@ def _resolve_publication(
     """What ``target`` changes in one build.
 
     Both targets show the edition line on the title page when ``edition`` is
-    set. A ``libre`` build also:
+    set, and credit a modernized book with «Edición modernizada por» when it has
+    no ``translator_label`` of its own. A ``libre`` build also:
 
     - requires an edition version, and turns the title page on to carry it;
     - refuses a book whose ``quotations.json`` is over the Bible version's
@@ -1841,6 +1863,9 @@ def _resolve_publication(
                 'quotations.json is over the permission-to-quote limits; a free '
                 'edition needs the publisher\'s written permission')
         front_matter = {**(front_matter or {}), 'title_page': True}
+    if publish.get('modernized') and not str((front_matter or {}).get('translator_label') or '').strip():
+        front_matter = {**(front_matter or {}),
+                        'translator_label': _DEFAULT_TRANSLATOR_LABEL_MODERNIZED}
 
     license_ = publish.get('license')
     if license_ and target in (license_.get('targets') or [LIBRE]):
@@ -2358,10 +2383,8 @@ def build_collection_epub(
     for idx, member, ordered, _, _ in gathered:
         _embed_images(book, member.path, [text for _, text in ordered],
                       image_dir=f'images/w{idx:02d}')
-    # The volume's own picture; members keep theirs under images/wNN/, so no clash.
     frontispiece = _load_frontispiece(collection_dir, pub.front_matter)
-    if frontispiece is not None:
-        _embed_images(book, collection_dir, [f'[IMAGE:{frontispiece.image}]'])
+    _embed_frontispiece(book, collection_dir, frontispiece)
     spine = _front_matter_items(
         book, css_item, title=title, language=language, subtitle=meta.get('subtitle'),
         author=meta.get('author'), translator=meta.get('translator'),

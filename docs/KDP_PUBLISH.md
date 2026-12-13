@@ -66,7 +66,8 @@ the edition was applied (`edition_not_applied`).
   edition of an old Spanish text, not a translation. Its license line comes from the
   house `license.statement_modernized` (built in: «Esta edición se publica bajo la
   licencia…»), unless the book has a `license.statement` of its own, and
-  `translator_role` is `edt` (editor) instead of `trl`.
+  `translator_role` is `edt` (editor) instead of `trl`. The title page credits them with
+  «Edición modernizada por» unless `front_matter.translator_label` says otherwise.
 - **Site-only fields:** `forms`, `adaptations` and `parent_notes` are for the
   mislibrosvivos.com book page and never go into either EPUB.
   `load_site_metadata(project_dir)` reads them, not `load_book_metadata`. The Export
@@ -109,7 +110,7 @@ New `build_epub` keyword arguments (also passed through `build_epub_from_chunks`
 | `subtitle` | a second `dc:title id="subtitle"` + `<meta refines="#subtitle" property="title-type">subtitle</meta>` |
 | `subjects` | one `dc:subject` each |
 | `date` | `dc:date` |
-| `front_matter={"title_page": True}` | `titlepage.xhtml` (title, subtitle, author, "Traducción de …", imprint), first in the spine |
+| `front_matter={"title_page": True}` | `titlepage.xhtml` (title, subtitle, author, "Traducción de …", imprint), first in the spine, or right after the frontispiece |
 | `front_matter={"frontispiece": {"image": "images/x.jpg", "alt": "…"}}` | `frontispiece.xhtml`, the picture on a page of its own ahead of the title page. The build stops when the file is missing or outside `images/` |
 | `translator_role` | the MARC role of the translator's `dc:contributor`: `trl`, or `edt` for a modernized edition |
 | `edition_notice_heading` / `_body` | `copyright.xhtml`, after the title page |
@@ -167,7 +168,7 @@ each member's hand edits); a blank `author`,
 `translator` or language falls back to the members' (one distinct author names the
 volume, several are joined "A, B y C").
 
-- **Build:** `build_collection_epub` (title page, copyright, nav, then per member a part
+- **Build:** `build_collection_epub` (frontispiece when set, title page, copyright, nav, then per member a part
   page and its chapters, then one Notas page and the volume's translator note). One
   `dc:creator` per distinct member author, one `dc:source` per member's original title.
 - **Facts:** `gather` on a collection dir runs `gather_collection`: per-member catalog

@@ -2,6 +2,19 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.92.0.0] - 2026-12-13
+
+### Added
+- **A frontispiece page.** `project.json` `front_matter.frontispiece` (`{"image": "images/x.jpg", "alt": "…"}`) puts a picture on a page of its own ahead of the title page, in a book or a collection. The EPUB keeps it in its own folder, so it can share a filename with a chapter picture or be the cover itself. The build stops when the file is missing, is not an image, or is outside `images/`. `verify` checks that its page opens the book and its picture is in the file, and image-pass no longer lists it as unreferenced.
+
+### Changed
+- **A book in modernize mode is credited as an edition, not a translation.** Its license line reads «Esta edición se publica bajo la licencia…» (house key `license.statement_modernized`; a book's own `license.statement` still wins), its `translator` carries the MARC role `edt` instead of `trl`, and its title page says «Edición modernizada por» unless `front_matter.translator_label` is set. Translations build as before. A collection of modernized books is still credited as a translation (TODOS.md).
+- **The `verify` check `translator_trl` is now `contributor_role`**, and expects the role the book's mode asks for.
+
+### Fixed
+- **A footnote on a sentence that crosses a line break is no longer dropped.** The alignment stores a verse as `[QUOTE] first line`, while the chapter has the marker on a line of its own, so the exact search missed it and the note was skipped. A space now also matches one line break, in the sentence and in the note's anchor, and never a blank line. `footnote-pass` and the quotation notes find sentences the same way.
+- **A failed EPUB rebuild no longer loses track of applied corrections.** `apply_corrections.py --rebuild-epub` rebuilds last, after the corrections are archived and drained, and exits 1 with the reason. `run_judges.py apply --rebuild-epub` still prints its JSON, with `epub` null and the reason in `warnings`.
+
 ## [0.91.1.2] - 2026-12-12
 
 ### Fixed

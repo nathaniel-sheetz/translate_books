@@ -7,11 +7,11 @@ and publish nothing at all, in three ways:
 
 ==========================  ==================================================
 ``no_aligned_sentence``     no alignment row carries that ``es_idx``
-                            (``endnotes.py:161`` — logs a warning)
+                            (``endnotes.py`` logs a warning)
 ``sentence_not_in_body``    the aligned sentence is not findable in
-                            ``chapters/<id>.txt`` (``endnotes.py:168`` — logs)
+                            ``chapters/<id>.txt`` (``endnotes.py`` logs)
 ``empty_gloss``             nothing left after the first ``[bracket]`` is
-                            stripped (``endnotes.py:180`` — **logs nothing**)
+                            stripped (``endnotes.py`` **logs nothing**)
 ==========================  ==================================================
 
 Plus three anchor problems that are not silent but are still wrong:
@@ -43,7 +43,7 @@ from collections.abc import Mapping
 from typing import Any, Optional
 
 from src.annotations import store
-from src.endnotes import _injection_point, parse_endnote_content
+from src.endnotes import _injection_point, _sentence_span, parse_endnote_content
 from src.footnote_import import _unique_anchor
 from src.footnote_pass import FOOTNOTE_TYPE, ORIGIN
 from src.footnote_pass.corpus import (
@@ -268,17 +268,16 @@ def validate_proposal(
             )
         )
     elif es_text:
-        sent_start = body.find(es_text)
+        sent_start, sent_end = _sentence_span(body, es_text)
         if sent_start == -1:
             problems.append(
                 Problem(
                     SENTENCE_NOT_IN_BODY,
-                    "the aligned sentence is not findable verbatim in "
+                    "the aligned sentence is not findable in "
                     f"chapters/{chapter_id}.txt — the note would be skipped",
                 )
             )
         else:
-            sent_end = sent_start + len(es_text)
             if anchor:
                 occurrences = es_text.count(anchor)
                 if occurrences == 0:
@@ -296,7 +295,7 @@ def validate_proposal(
                     # explicitly; it cannot guess that a later occurrence was
                     # meant. Same helper footnote_import uses, so a grown anchor
                     # behaves identically to an imported one.
-                    first_end = sent_start + es_text.find(anchor) + len(anchor)
+                    first_end = _injection_point(body, sent_start, sent_end, anchor)
                     grown = _unique_anchor(body, sent_start, sent_end, first_end)
                     suggested = grown if grown and grown != anchor else None
                     problems.append(

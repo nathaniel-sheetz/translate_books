@@ -200,6 +200,15 @@ def test_inventory_reads_tokens_not_the_directory(project: Path):
     assert rows["cover.jpg"]["role"] == "cover" and rows["cover.jpg"]["missing"] is True
 
 
+def test_the_frontispiece_is_not_unreferenced(project: Path):
+    """Only project.json names it. Deleted on this list's advice, it would stop every build."""
+    (project / "project.json").write_text(json.dumps({
+        "title": "Home Geography",
+        "front_matter": {"frontispiece": {"image": "images/plates/front.jpg"}}}), encoding="utf-8")
+    _image(project / "images" / "plates" / "front.jpg")
+    assert ip_inventory.inventory(project)["unreferenced"] == ["stray.jpg"]
+
+
 def test_inventory_finds_an_existing_cover(project: Path):
     _image(project / "images" / "cover.png", (600, 900))
     out = ip_inventory.inventory(project)

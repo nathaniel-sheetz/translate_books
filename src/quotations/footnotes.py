@@ -40,7 +40,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 from src.annotations import store
-from src.endnotes import _injection_point, parse_endnote_content
+from src.endnotes import _injection_point, _sentence_span, parse_endnote_content
 from src.footnote_import import _unique_anchor
 from src.footnote_pass import FOOTNOTE_TYPE
 from src.footnote_pass.corpus import load_alignment_es_map, read_chapter_body
@@ -150,9 +150,9 @@ def _sentence_spans(body: str, es_map: dict[int, str]) -> dict[int, tuple[int, i
     """``es_idx -> (start, end)`` in the body, found the way ``endnotes`` finds them."""
     out = {}
     for idx, text in es_map.items():
-        at = body.find(text) if text else -1
-        if at >= 0:
-            out[idx] = (at, at + len(text))
+        span = _sentence_span(body, text) if text else (-1, -1)
+        if span[0] >= 0:
+            out[idx] = span
     return out
 
 

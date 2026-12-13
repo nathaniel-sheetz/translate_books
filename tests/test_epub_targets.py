@@ -350,6 +350,22 @@ def test_modernized_libre_page_never_says_translation(tmp_path, house, expected)
     assert "traducción" not in "".join(files.values()).casefold()
 
 
+@pytest.mark.parametrize("label, modernized, expected", [
+    (None, True, "Edición modernizada por Ana Pérez"),
+    ("  ", True, "Edición modernizada por Ana Pérez"),
+    ("Puesto al día por", True, "Puesto al día por Ana Pérez"),
+    (None, False, "Traducción de Ana Pérez"),
+])
+@pytest.mark.parametrize("target", [KINDLE, LIBRE])
+def test_title_page_credit_follows_the_mode(tmp_path, target, label, modernized, expected):
+    project = _project(tmp_path, edition=EDITION, translator="Ana Pérez",
+                       front_matter={"title_page": True, "translator_label": label})
+    if modernized:
+        _modernize(project)
+    out = build_epub(project_path=project, target=target, **epub_kwargs(project))
+    assert expected in _read(out)["titlepage.xhtml"]
+
+
 def test_a_books_own_license_statement_wins_over_the_modernized_one(tmp_path):
     project = _modernize(_project(tmp_path, edition=EDITION, license={
         "statement": "Versión propia bajo [{name}]({url})."}))
@@ -405,21 +421,52 @@ def test_frontispiece_opens_the_book_ahead_of_the_title_page(tmp_path, target):
     files = _read(out)
     assert read_opf(out)["spine"][:4] == [
         "frontispiece.xhtml", "titlepage.xhtml", "copyright.xhtml", "nav.xhtml"]
-    assert 'src="images/front.jpg"' in files["frontispiece.xhtml"]
+    assert 'src="images/frontispiece/front.jpg"' in files["frontispiece.xhtml"]
     assert "Un hombre «asomado» &amp; dos niños" in files["frontispiece.xhtml"]
     assert "frontispiece.xhtml" not in files["nav.xhtml"]
     checks = {c["check"]: c["ok"] for c in verify(project, out, target=target)["checks"]}
     assert checks["frontispiece"] and checks["title_page_first"] and checks["edition_notice"]
 
 
-def test_frontispiece_a_chapter_also_uses_is_embedded_once(tmp_path):
+def test_frontispiece_a_chapter_also_uses_is_on_both_pages(tmp_path):
     project = _illustrated(tmp_path)
     with (project / "chapters" / "chapter_01.txt").open("a", encoding="utf-8") as fh:
         fh.write("\n\n[IMAGE:images/front.jpg]")
+    opf = _opf(_read(build_epub(project_path=project, **epub_kwargs(project))))
+    assert opf.count('href="images/front.jpg"') == 1
+    assert opf.count('href="images/frontispiece/front.jpg"') == 1
+
+
+@pytest.mark.parametrize("front, other", [
+    ("images/plates/front.jpg", "images/front.jpg"),
+    ("images/a/front.jpg", "images/z/front.jpg"),
+])
+def test_frontispiece_sharing_a_name_with_a_chapter_picture(tmp_path, front, other):
+    project = _illustrated(tmp_path, frontispiece={"image": front})
+    for rel, data in ((other, b"chapter"), (front, b"plate")):
+        (project / rel).parent.mkdir(exist_ok=True)
+        (project / rel).write_bytes(data)
+    with (project / "chapters" / "chapter_01.txt").open("a", encoding="utf-8") as fh:
+        fh.write(f"\n\n[IMAGE:{other}]")
     out = build_epub(project_path=project, **epub_kwargs(project))
     with zipfile.ZipFile(out) as zf:
-        assert sum(n.endswith("images/front.jpg") for n in zf.namelist()) == 1
-    assert _opf(_read(out)).count('href="images/front.jpg"') == 1
+        assert zf.read("EPUB/images/front.jpg") == b"chapter"
+        assert zf.read("EPUB/images/frontispiece/front.jpg") == b"plate"
+
+
+@pytest.mark.parametrize("front", ["images/cover.jpg", "images/plates/cover.jpg"])
+def test_frontispiece_named_like_the_cover_leaves_the_cover_alone(tmp_path, front):
+    project = _illustrated(tmp_path, frontispiece={"image": front})
+    (project / "images" / "cover.jpg").write_bytes(b"cover")
+    (project / front).parent.mkdir(exist_ok=True)
+    (project / front).write_bytes(b"plate" if "plates" in front else b"cover")
+    out = build_epub(project_path=project, **epub_kwargs(project))
+    with zipfile.ZipFile(out) as zf:
+        names = zf.namelist()
+        assert len(names) == len(set(names))
+        assert zf.read("EPUB/images/cover.jpg") == b"cover"
+        assert zf.read("EPUB/images/frontispiece/cover.jpg") == (project / front).read_bytes()
+    assert _opf(_read(out)).count('href="images/cover.jpg"') == 1
 
 
 def test_frontispiece_without_a_title_page(tmp_path):
@@ -432,12 +479,16 @@ def test_frontispiece_without_a_title_page(tmp_path):
     ({"image": "images/gone.jpg"}, "does not exist"),
     ({"image": "images/../project.json"}, "images/ folder"),
     ({"image": "project.json"}, "images/ folder"),
+    # The second ':' would start the alt text, so another file would be embedded.
+    ({"image": "images/front.jpg:b.jpg"}, "images/ folder"),
+    ({"image": "images/front.pdf"}, "not an image"),
     ({"alt": "sin imagen"}, "must be"),
     ({"image": "images/front.jpg", "alt": 3}, "must be"),
     ("images/front.jpg", "must be"),
 ])
 def test_a_bad_frontispiece_stops_the_build(tmp_path, value, message):
     project = _illustrated(tmp_path, frontispiece=value)
+    (project / "images" / "front.pdf").write_bytes(b"%PDF")
     with pytest.raises(ValueError, match=message):
         build_epub(project_path=project, **epub_kwargs(project))
 

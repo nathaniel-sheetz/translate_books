@@ -133,6 +133,16 @@ def find_cover(project_dir: Path) -> Optional[str]:
     return None
 
 
+def find_frontispiece(project_dir: Path) -> Optional[str]:
+    """The EPUB's frontispiece as an image key. ``project.json`` names it, not a token."""
+    try:
+        project = json.loads((Path(project_dir) / "project.json").read_text(encoding="utf-8"))
+        image = project["front_matter"]["frontispiece"]["image"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    return image_key(image) if isinstance(image, str) else None
+
+
 def _describe(project_dir: Path, key: str, state: dict[str, dict]) -> dict[str, Any]:
     path = images_dir(project_dir) / key
     out: dict[str, Any] = {"missing": not path.is_file()}
@@ -183,7 +193,7 @@ def build_rows(project_dir: Path) -> tuple[list[dict[str, Any]], list[str], Opti
             if row["image"] == cover_key:
                 row["role"] = "cover"
 
-    known = {row["image"] for row in rows}
+    known = {row["image"] for row in rows} | {find_frontispiece(project_dir)}
     unreferenced: list[str] = []
     root = images_dir(project_dir)
     if root.is_dir():
