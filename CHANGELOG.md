@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.91.1.2] - 2026-12-12
+
+### Fixed
+- **Closing a sentence in the reader no longer moves the page.** The close used to scroll the tapped sentence to the top of the screen, which lost the reader's place after a stray tap or a tap deep in a long sentence. The page now stays where it is. The one exception is on touch devices: the page position from before a field in the sheet took focus is restored on close, because the soft keyboard can scroll the page under the sheet. Desktop never restores, so scrolling while the sheet is open is kept. After Remove text or Retranslate, the reload still lands on its own sentence.
+
 ## [0.91.1.1] - 2026-12-11
 
 ### Fixed
