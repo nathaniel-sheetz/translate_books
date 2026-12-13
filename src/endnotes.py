@@ -120,6 +120,22 @@ def _injection_point(
     return sent_end
 
 
+def _sentence_span(text: str, sentence: str) -> Tuple[int, int]:
+    """``(start, end)`` of an aligned sentence in the body, or ``(-1, -1)``.
+
+    The aligner joins a block's lines with spaces, so a sentence that crosses a
+    line break (``[QUOTE]`` on a line of its own, then the verse) is not in the
+    body letter for letter: with no exact match, any run of whitespace matches
+    any other.
+    """
+    start = text.find(sentence)
+    if start != -1:
+        return start, start + len(sentence)
+    words = sentence.split()
+    match = re.search(r"\s+".join(map(re.escape, words)), text) if words else None
+    return match.span() if match else (-1, -1)
+
+
 def build_endnote_artifacts(
     project_path: Path,
     ordered_chapters: List[Tuple[str, str]],
@@ -170,14 +186,13 @@ def build_endnote_artifacts(
                 )
                 continue
 
-            sent_start = text.find(sentence)
+            sent_start, sent_end = _sentence_span(text, sentence)
             if sent_start == -1:
                 logger.warning(
                     "Endnote skipped: sentence not found in body for %s es_idx=%s",
                     chapter_id, es_idx,
                 )
                 continue
-            sent_end = sent_start + len(sentence)
 
             # A sentence may carry more than one footnote; inject each at its own
             # anchor (or the sentence end when the anchor is absent/not found).
