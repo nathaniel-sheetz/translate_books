@@ -110,14 +110,35 @@ def _injection_point(
 ) -> int:
     """Position in ``text`` to insert the marker for one endnote.
 
-    After the anchor's first verbatim occurrence within the sentence span, or
-    at the end of the sentence when there is no anchor / it is not found.
+    After the anchor's first occurrence within the sentence span, or at the end
+    of the sentence when there is no anchor / it is not found. Like the sentence
+    itself, an anchor may cross a line break in the body.
     """
     if anchor:
-        a = text.find(anchor, sent_start, sent_end)
-        if a != -1:
-            return a + len(anchor)
+        start, end = _sentence_span(text[sent_start:sent_end], anchor)
+        if start != -1:
+            return sent_start + end
     return sent_end
+
+
+# Spaces, or a single line break with any indent around it.
+_LOOSE_SPACE = r"(?:[^\S\n]*\n[^\S\n]*|[^\S\n]+)"
+
+
+def _sentence_span(text: str, sentence: str) -> Tuple[int, int]:
+    """``(start, end)`` of an aligned sentence in the body, or ``(-1, -1)``.
+
+    An alignment row joins its pieces with spaces, so one that crosses a line
+    break (``[QUOTE]`` on a line of its own, then the verse) is not in the body
+    letter for letter: with no exact match, a space also matches one line break.
+    Never a blank line: a row does not cross paragraphs.
+    """
+    start = text.find(sentence)
+    if start != -1:
+        return start, start + len(sentence)
+    words = sentence.split()
+    match = re.search(_LOOSE_SPACE.join(map(re.escape, words)), text) if words else None
+    return match.span() if match else (-1, -1)
 
 
 def build_endnote_artifacts(
@@ -170,14 +191,13 @@ def build_endnote_artifacts(
                 )
                 continue
 
-            sent_start = text.find(sentence)
+            sent_start, sent_end = _sentence_span(text, sentence)
             if sent_start == -1:
                 logger.warning(
                     "Endnote skipped: sentence not found in body for %s es_idx=%s",
                     chapter_id, es_idx,
                 )
                 continue
-            sent_end = sent_start + len(sentence)
 
             # A sentence may carry more than one footnote; inject each at its own
             # anchor (or the sentence end when the anchor is absent/not found).

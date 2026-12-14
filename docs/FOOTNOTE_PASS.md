@@ -59,9 +59,9 @@ A record can be valid JSON, sit in the file for ever, and publish nothing:
 
 | Code | Condition | What endnotes.py does |
 |---|---|---|
-| `no_aligned_sentence` | no alignment row carries the `es_idx` | logs a warning, skips (`endnotes.py:161`) |
-| `sentence_not_in_body` | the aligned `es` is not findable in `chapters/<id>.txt` | logs a warning, skips (`endnotes.py:168`) |
-| `empty_gloss` | no display text once the first `[bracket]` is stripped | **skips, logs nothing** (`endnotes.py:180`) |
+| `no_aligned_sentence` | no alignment row carries the `es_idx` | logs a warning, skips |
+| `sentence_not_in_body` | the aligned `es` is not findable in `chapters/<id>.txt` | logs a warning, skips |
+| `empty_gloss` | no display text once the first `[bracket]` is stripped | **skips, logs nothing** |
 
 Plus three problems that are not silent but are still wrong:
 

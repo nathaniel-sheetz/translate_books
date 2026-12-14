@@ -140,7 +140,7 @@ def test_apply_writes_only_the_listing_then_build_then_verify(tmp_path):
     verdict = verify(project)
     assert verdict["ok"], [c for c in verdict["checks"] if not c["ok"]]
     assert {c["check"] for c in verdict["checks"]} >= {
-        "title", "subtitle", "translator_trl", "subjects", "date", "title_page_first",
+        "title", "subtitle", "contributor_role", "subjects", "date", "title_page_first",
         "edition_notice", "no_gutenberg_trademark", "note_counts_agree",
         "footnotes_look_like_glosses"}
 

@@ -336,7 +336,10 @@ List separately what you left out of the parent notes on purpose, and why.
 1. **Header:** the date, what the draft was made from (the review, the EPUB and its
    date), and that nothing has been written yet.
 2. **Under the description:** the alternative hooks, and, when the book has no folder
-   in the site repo, a proposed `libro.toml` modelled on an existing book's.
+   in the site repo, a proposed `libro.toml` modelled on an existing book's. For a book
+   in modernize mode (`"task": "modernize"` in `.harness/config.json`), add
+   `tipo = "modernizada"` and keep `traductor` to the bare name: the page then labels it
+   «Edición modernizada» instead of «Traducción».
 3. **Under `forms`:** the evidence.
 4. **What the record shows:** a table of finding, where, evidence. Every claim in the
    texts traces to a row. `kdp-publish` quotes this table as the basis of a copyright

@@ -52,6 +52,22 @@ def test_spine_order(library, plumer):
     ]
 
 
+def test_a_volume_frontispiece_comes_from_the_collection_folder(library, plumer):
+    coll, _ = _build(library)
+    write_json(coll.path / "project.json", {
+        "spanish_title": "Sermones y pensamientos",
+        "front_matter": {"title_page": True,
+                         "frontispiece": {"image": "images/front.png", "alt": "Una lámina"}}})
+    (coll.path / "images").mkdir(exist_ok=True)
+    (coll.path / "images" / "front.png").write_bytes(PNG_A)
+    files = _read(build_collection_epub(coll.path).path)
+    assert _spine(_text(files, ".opf"))[:3] == [
+        "frontispiece.xhtml", "titlepage.xhtml", "copyright.xhtml"]
+    assert 'src="images/frontispiece/front.png"' in _text(files, "frontispiece.xhtml")
+    (picture,) = [n for n in files if n.endswith("/images/frontispiece/front.png")]
+    assert files[picture] == PNG_A
+
+
 def test_nested_toc_for_the_multi_chapter_work_and_flat_entry_for_the_story(library, plumer):
     _, result = _build(library)
     nav = _text(_read(result.path), "nav.xhtml")

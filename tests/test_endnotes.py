@@ -147,6 +147,41 @@ class TestBuildEndnoteArtifacts:
         assert entries == []
         assert injected["chapter_01"] == "Un cuerpo totalmente distinto."
 
+    def test_sentence_across_a_line_break_is_found(self, tmp_path):
+        # A verse block with its marker on a line of its own; the aligner stores
+        # the first line with a space after the marker.
+        text = "Empezó a decir:\n\n[QUOTE]\nDebe la péndola hacer rom, rom,\navanza el escuadrón."
+        _write_alignment(tmp_path, "chapter_01", {0: "[QUOTE] Debe la péndola hacer rom, rom,"})
+        _write_annotations(tmp_path, [
+            {"chapter_id": "chapter_01", "es_idx": 0, "type": "footnote",
+             "content": "[péndola] El péndulo.", "sub_id": "a"},
+        ])
+        injected, entries = build_endnote_artifacts(tmp_path, [("chapter_01", text)])
+        assert [e.text for e in entries] == ["El péndulo."]
+        assert injected["chapter_01"] == text.replace("péndola", "péndola{{ENDNOTE:1}}")
+
+    def test_anchor_across_a_line_break_is_found(self, tmp_path):
+        text = "Empezó:\n\n[QUOTE]\nDebe hacer rom,\n  rom y avanza."
+        _write_alignment(tmp_path, "chapter_01", {0: "[QUOTE] Debe hacer rom, rom y avanza."})
+        _write_annotations(tmp_path, [
+            {"chapter_id": "chapter_01", "es_idx": 0, "type": "footnote",
+             "content": "[rom, rom] El sonido.", "sub_id": "a"},
+        ])
+        injected, _ = build_endnote_artifacts(tmp_path, [("chapter_01", text)])
+        assert injected["chapter_01"] == text.replace("rom y", "rom{{ENDNOTE:1}} y")
+
+    def test_sentence_is_not_matched_across_a_blank_line(self, tmp_path):
+        # An alignment row never spans two paragraphs, so this one is out of date.
+        _write_alignment(tmp_path, "chapter_01", {0: "Dijo que no. Nadie contestó."})
+        _write_annotations(tmp_path, [
+            {"chapter_id": "chapter_01", "es_idx": 0, "type": "footnote",
+             "content": "[Nadie] Una nota.", "sub_id": "a"},
+        ])
+        for gap in ("\n\n", "\n  \n", "\r\n\r\n"):
+            text = f"Dijo que no.{gap}Nadie contestó."
+            injected, entries = build_endnote_artifacts(tmp_path, [("chapter_01", text)])
+            assert entries == [] and injected["chapter_01"] == text
+
     def test_removed_annotation_excluded(self, tmp_path):
         _write_annotations(tmp_path, [
             {"chapter_id": "chapter_01", "es_idx": 0, "type": "footnote",

@@ -12,6 +12,7 @@ from __future__ import annotations
 import re
 import xml.etree.ElementTree as ET
 import zipfile
+from html import unescape
 from pathlib import Path
 from typing import Any, Optional
 
@@ -26,6 +27,7 @@ _NS = {
     "c": "urn:oasis:names:tc:opendocument:xmlns:container",
 }
 
+_IMG_SRC_RE = re.compile(r'<img\b[^>]*\bsrc="([^"]+)"')
 _EXTERNAL_LINK_RE = re.compile(r'<a\b[^>]*\bhref="(?:https?:|mailto:)', re.IGNORECASE)
 # A tag, any {{…}} variable (spaced or misspelled ones too), or a Markdown link
 # the renderer left as typed because its URL was not http(s)/mailto.
@@ -82,6 +84,7 @@ def read_opf(epub_path: Path) -> dict[str, Any]:
         "language": " ".join((lang.text or "").strip() for lang in _all("language")),
         "refines": refines,
         "spine": spine,
+        "hrefs": {href for href in manifest.values() if href},
         "texts": texts,
     }
 
@@ -173,8 +176,9 @@ def verify(project_dir: Path, epub_path: Optional[Path] = None, *,
     _check("author", _authors_landed(project_dir, want["author"], got["creators"]),
            f"OPF {got['creators']}")
     if want["translator"]:
-        _check("translator_trl", (want["translator"], "trl") in got["contributors"],
-               f"OPF {got['contributors']}")
+        _check("contributor_role",
+               (want["translator"], want["translator_role"]) in got["contributors"],
+               f"expected {want['translator_role']}, OPF {got['contributors']}")
     for key in ("description", "publisher", "rights"):
         if want[key]:
             _check(key, bool(got[key].strip()), "present" if got[key].strip() else "missing")
@@ -185,8 +189,20 @@ def verify(project_dir: Path, epub_path: Optional[Path] = None, *,
         _check("date", want["date"] in got["dates"], f"OPF {got['dates']}")
 
     spine = got["spine"]
-    if (want["front_matter"] or {}).get("title_page"):
-        _check("title_page_first", bool(spine) and spine[0] == "titlepage.xhtml", f"spine starts {spine[:3]}")
+    front_matter = want["front_matter"] or {}
+    opening = spine
+    if front_matter.get("frontispiece"):
+        page = got["texts"].get(spine[0], "") if spine else ""
+        sources = [unescape(src) for src in _IMG_SRC_RE.findall(page)]
+        _check("frontispiece",
+               bool(spine) and spine[0] == "frontispiece.xhtml" and bool(sources)
+               and all(src in got["hrefs"] for src in sources),
+               f"spine starts {spine[:3]}, picture {sources or 'missing'}")
+        if spine and spine[0] == "frontispiece.xhtml":
+            opening = spine[1:]
+    if front_matter.get("title_page"):
+        _check("title_page_first", bool(opening) and opening[0] == "titlepage.xhtml",
+               f"spine starts {spine[:3]}")
     if want["edition_notice_body"].strip():
         _check("edition_notice", "copyright.xhtml" in spine[:3], f"spine starts {spine[:3]}")
 

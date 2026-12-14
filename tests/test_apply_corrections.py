@@ -1077,3 +1077,29 @@ class TestCliDrain:
         }
         chunk = load_chunk(proj_dir / "chunks" / "chapter_01_chunk_000.json")
         assert "<<" + body + ">>" in chunk.translated_text
+
+
+# -------- A failed EPUB rebuild does not undo the bookkeeping --------
+
+
+def test_a_failed_rebuild_still_archives_and_drains(
+    project_with_duplicate_for_correction, monkeypatch, capsys,
+):
+    """The rebuild used to run before the archive and the drain, so a build that
+    failed left applied corrections queued, and every re-run applied them again."""
+    proj_dir, body, body_start, body_end = project_with_duplicate_for_correction
+    _write_queue(proj_dir, _good_correction(body, body_start, body_end))
+    (proj_dir / "project.json").write_text(json.dumps({
+        "spanish_title": "Libro", "author": "Autor",
+        "front_matter": {"frontispiece": {"image": "images/gone.jpg"}},
+    }), encoding="utf-8")
+    monkeypatch.setattr(sys, "argv", [
+        "apply_corrections.py", str(proj_dir), "--skip-align", "--rebuild-epub"])
+
+    with pytest.raises(SystemExit) as stopped:
+        cli.main()
+
+    assert stopped.value.code == 1
+    assert "gone.jpg" in capsys.readouterr().err
+    assert _read_queue(proj_dir) == []
+    assert [r["status"] for r in _read_archive(proj_dir)] == ["applied"]

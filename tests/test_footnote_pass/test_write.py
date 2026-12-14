@@ -21,7 +21,7 @@ from src.footnote_pass.corpus import footnotes_dir
 from src.footnote_pass import ledger as fp_ledger
 from src.footnote_pass import write as fp_write
 
-from .conftest import CHAPTER_01, footnote_record, write_annotations
+from .conftest import CHAPTER_01, footnote_record, write_alignment, write_annotations
 
 
 def _codes(rows):
@@ -71,7 +71,7 @@ def test_no_aligned_sentence_is_refused(project):
 
 
 def test_sentence_not_in_body_is_refused(project):
-    """An aligned sentence the chapter text does not contain — endnotes.py:168."""
+    """An aligned sentence the chapter text does not contain."""
     (project / "chapters" / "chapter_01.txt").write_text(
         "Un cuerpo completamente distinto.", encoding="utf-8"
     )
@@ -81,7 +81,7 @@ def test_sentence_not_in_body_is_refused(project):
 
 
 def test_empty_gloss_is_refused(project):
-    """The silent one: endnotes.py:180 skips this and logs nothing."""
+    """The silent one: endnotes.py skips this and logs nothing."""
     out = _add(project, chapter_id="chapter_01", es_idx=2, anchor="Sancerre", note="   ")
     assert out["status"] == "partial"
     assert _codes(out["refused"]) == {fp_write.EMPTY_GLOSS}
@@ -889,3 +889,19 @@ def test_an_unwritable_report_does_not_lose_the_note(project, monkeypatch):
     assert "ledger_error" not in out
     assert "read-only file system" in out["report_error"]
     assert len(store.load_active(project, types=("footnote",))) == 1
+
+
+def test_a_sentence_across_a_line_break_is_accepted_and_published(project):
+    """The alignment stores ``[QUOTE] verse``; the body has the marker on its own line."""
+    body = "Empezó:\n\n[QUOTE]\nDebe la péndola hacer rom, rom,\navanza."
+    write_alignment(project, "chapter_01", [
+        (0, "Empezó:", "It began:"), (1, "[QUOTE] Debe la péndola hacer rom, rom,", "Pendulum")])
+    (project / "chapters" / "chapter_01.txt").write_text(body, encoding="utf-8")
+
+    out = _add(project, chapter_id="chapter_01", es_idx=1, anchor="péndola", note="El péndulo.")
+
+    assert out["status"] == "ok" and out["counts"]["added"] == 1
+    assert fp_write.verify(project)["counts"]["broken"] == 0
+    injected, entries = build_endnote_artifacts(project, [("chapter_01", body)])
+    assert len(entries) == 1
+    assert "péndola{{ENDNOTE:1}}" in injected["chapter_01"]

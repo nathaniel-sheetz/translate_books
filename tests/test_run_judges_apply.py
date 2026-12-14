@@ -1333,3 +1333,20 @@ def test_mark_applied_warns_on_a_judge_with_no_rows(project, capsys, monkeypatch
     assert rc == 0
     assert payload["rows"] == 0
     assert any("--judge dialog" in w for w in payload["warnings"])
+
+
+@pytest.mark.parametrize("flags", [["--select", f"{CHUNK_ID}#0"], ["--realign-only"]])
+def test_a_failed_rebuild_is_a_warning_in_the_json(project, capsys, monkeypatch, flags):
+    """The text has changed by then, so the caller must still get its one object."""
+    calls = _stub_realign(monkeypatch)
+
+    def _fail(_project_dir):
+        raise ValueError("front_matter.frontispiece: gone.jpg does not exist")
+
+    monkeypatch.setattr("src.corrections_apply.rebuild_epub", _fail)
+    rc, payload = _run(capsys, ["apply", "--project", str(project), "--scope",
+                                f"chunk:{CHUNK_ID}", *flags, "--rebuild-epub"])
+    assert rc == 0 and payload["status"] == "ok"
+    assert payload["chapters_realigned"] == calls == ["chapter_01"]
+    assert payload["epub"] is None
+    assert any("gone.jpg" in w for w in payload["warnings"])

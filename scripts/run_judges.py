@@ -260,7 +260,8 @@ _APPLY_SCHEMA = {
     "means an earlier run was interrupted before its realign step (see warnings)",
     "chapters_pending_realign": "--no-realign: chapters whose chapters/*.txt and alignment are "
     "now stale and must be realigned later ('apply --realign-only'), else null",
-    "epub": "applied mode: rebuilt EPUB path, or null if not requested / nothing changed",
+    "epub": "applied mode: rebuilt EPUB path, or null if not requested / nothing changed / the "
+    "build failed (see warnings; the text changes stand)",
     "stale_marked": "applied mode: chunks whose persisted evaluation was stale-stamped. The flag "
     "is written at the TOP LEVEL of evaluations/<chunk>.json (stale, stale_since, stale_reason) — "
     "not inside judges[<judge>] beside that judge's score/issues — and stale_reason is "
@@ -1503,6 +1504,21 @@ def _load_archived_records(project_dir: Path) -> list[dict]:
     return records
 
 
+def _rebuild_epub_or_warn(project_dir: Path, warnings: list[str]) -> Path | None:
+    """The rebuilt EPUB, or ``None`` with the reason added to ``warnings``.
+
+    The fixes are in the chunks by now, so a build that fails (a missing
+    frontispiece, say) must not cost the caller the JSON that says so.
+    """
+    from src.corrections_apply import rebuild_epub
+
+    try:
+        return rebuild_epub(project_dir)
+    except Exception as exc:  # noqa: BLE001 - any failed build is one answer
+        warnings.append(f"The EPUB was not rebuilt: {exc}")
+        return None
+
+
 def _cmd_apply(args: argparse.Namespace) -> int:
     """Apply user-approved judge findings to chunk text (careful, plan-first).
 
@@ -1530,7 +1546,6 @@ def _cmd_apply(args: argparse.Namespace) -> int:
         apply_to_chunk,
         archive_applied_records,
         realign_chapter,
-        rebuild_epub,
         recombine_chapter,
     )
     from src.judges.fixes import ProposedFix, classify_fix, to_correction_record
@@ -1613,8 +1628,9 @@ def _cmd_apply(args: argparse.Namespace) -> int:
                 print(f"[apply] realigning {chapter_id} ({i}/{len(stale_chapters)})")
                 recombine_chapter(project_dir, chapter_id)
                 realign_chapter(project_dir, chapter_id, args.source_lang, args.target_lang)
+            epub_warnings: list[str] = []
             if args.rebuild_epub and stale_chapters:
-                epub_path = rebuild_epub(project_dir)
+                epub_path = _rebuild_epub_or_warn(project_dir, epub_warnings)
         _emit(
             {
                 "status": "ok", "mode": "realign", "project": str(project_dir),
@@ -1622,8 +1638,8 @@ def _cmd_apply(args: argparse.Namespace) -> int:
                 "chapters_realigned": stale_chapters,
                 "chapters_pending_realign": None,
                 "epub": str(epub_path) if epub_path else None,
-                "warnings": None if stale_chapters else ["Every chapter in scope was already "
-                                                        "aligned; nothing to repair."],
+                "warnings": (epub_warnings or None) if stale_chapters
+                else ["Every chapter in scope was already aligned; nothing to repair."],
             },
             _APPLY_SCHEMA,
         )
@@ -2053,7 +2069,7 @@ def _cmd_apply(args: argparse.Namespace) -> int:
             realign_chapter(project_dir, chapter_id, args.source_lang, args.target_lang)
 
         if args.rebuild_epub and affected_chapters:
-            epub_path = rebuild_epub(project_dir)
+            epub_path = _rebuild_epub_or_warn(project_dir, warnings_out)
 
     if bad_select:
         _emit(
