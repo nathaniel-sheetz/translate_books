@@ -283,3 +283,91 @@ def test_an_alt_text_newline_keeps_the_image_block_on_one_line():
     first = block.split("\n\n")[0]
     assert first == "[IMAGE:images/plate_x.jpg:Lupita Saltapared - la reina]"
     assert figures._IMAGE_RE.match(first)
+
+
+# ── placement tiers (pictures from scans) ──────────────────────────────────
+
+
+def _book(*chapters):
+    """``chapters_en``-shaped input: [(chapter_id, [(chunk_id, text)])]."""
+    return [(cid, [(f"{cid}_chunk_000", text)]) for cid, text in chapters]
+
+
+BOOK = _book(
+    ("chapter_01", "CHAPTER I.\n\nMiss Polly entered her kitchen.\n\nNancy was washing dishes."),
+    ("chapter_03", "CHAPTER III.\n\nNancy went to the station alone.\n\n"
+                   "\"Are you Miss—Pollyanna?\" she faltered. The next moment she was hugged.\n\n"
+                   "They drove home in the buggy, talking all the way up the long hill road."),
+)
+
+
+def test_a_caption_that_quotes_the_text_places_its_figure():
+    place = figures.place_by_caption(BOOK, ["“‘Are you Miss—Pollyanna?’ she faltered.”"])
+    assert place["how"] == "caption" and place["chapter_id"] == "chapter_03"
+    assert place["anchor_en"].startswith('"Are you Miss')
+
+
+def test_a_caption_found_nowhere_places_nothing():
+    assert figures.place_by_caption(BOOK, ["A view of the village green."]) == {}
+
+
+def test_the_facing_page_text_places_a_figure_after_its_last_paragraph():
+    facing = ("Nancy went to the station alone. \"Are you Miss—Pollyanna?\" she faltered. "
+              "The next moment she was hugged. They drove home in the buggy, talking all "
+              "the way up the long hill road.")
+    place = figures.place_by_facing_text(BOOK, facing)
+    assert place["how"] == "facing_page" and place["chapter_id"] == "chapter_03"
+    assert place["anchor_en"].startswith("They drove home")
+
+
+def test_suggest_place_falls_back_to_the_subject(project):
+    place = figures.suggest_place(project, ["JENNY WREN. This is the saucy little House Wren."])
+    assert place["how"] == "subject" and place["chapter_id"] == C2
+
+
+def test_the_spanish_side_of_a_refrain_follows_its_own_occurrence(tmp_path):
+    """A sentence that recurs ("Dee, dee, dee!") must not pull the Spanish figure
+    after a later paragraph: rows are placed by position, not by content."""
+    proj = tmp_path / "refrain"
+    (proj / "chunks").mkdir(parents=True)
+    (proj / "alignments").mkdir()
+    en = ("CHAPTER I. Tommy.\n\n"
+          "\"Dee, dee, dee!\" sang Tommy. He was happy.\n\n"
+          "Peter listened.\n\n"
+          "\"Dee, dee, dee!\" sang Tommy again.")
+    es = ("CAPÍTULO I. Tomasito.\n\n"
+          "—¡Di, di, di! —cantó Tomasito. Estaba feliz.\n\n"
+          "Pedrito escuchó.\n\n"
+          "—¡Di, di, di! —cantó otra vez Tomasito.")
+    cid = "chapter_01_chunk_000"
+    save_chunk(_chunk(cid, C1, en, es), proj / "chunks" / f"{cid}.json")
+    rows = [(0, "CHAPTER I. Tommy.", "CAPÍTULO I. Tomasito."),
+            (1, "\"Dee, dee, dee!\" sang Tommy.", "—¡Di, di, di! —cantó Tomasito."),
+            (2, "He was happy.", "Estaba feliz."),
+            (3, "Peter listened.", "Pedrito escuchó."),
+            (4, "\"Dee, dee, dee!\"", "—¡Di, di, di!"),
+            (5, "sang Tommy again.", "—cantó otra vez Tomasito.")]
+    (proj / "alignments" / f"{C1}.json").write_text(json.dumps({"alignments": [
+        {"es_idx": i, "en_idx": i, "en": e, "es": s, "chunk_id": cid} for i, e, s in rows]},
+        ensure_ascii=False), encoding="utf-8")
+    pic = tmp_path / "p.png"
+    pic.write_bytes(b"\x89PNG")
+    fig = {"id": "tommy", "src": str(pic), "image": "images/plate_tommy.png",
+           "chapter_id": C1, "anchor_en": '"Dee, dee, dee!" sang Tommy. He was happy.',
+           "captions_en": [], "captions_es": [], "status": "approved"}
+    p = figures.plan_insert(proj, fig)
+    assert p["ok"], p
+    assert p["es_context"] == "—¡Di, di, di! —cantó Tomasito. Estaba feliz."
+
+
+def test_a_png_plate_keeps_its_extension(project, tmp_path):
+    src = tmp_path / "plates" / "owl.png"
+    src.parent.mkdir()
+    src.write_bytes(b"\x89PNG")
+    plates = tmp_path / "plates.json"
+    plates.write_text(json.dumps({"plates": [{"name": "owl", "image": "plates/owl.png",
+                                              "captions": ["JENNY WREN. A wren."]}]}),
+                      encoding="utf-8")
+    figures.import_figures(project, plates)
+    fig = next(f for f in figures.load_plan(project)["figures"] if f["id"] == "owl")
+    assert fig["image"] == "images/plate_owl.png"

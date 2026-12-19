@@ -21,6 +21,8 @@ Subcommands, each printing exactly one JSON object:
     apply       back up, convert to the original's name, replace  (the writer)
     revert      restore originals from images_original/           (no spend)
     verify      tokens resolve, backups intact, ledger consistent (no spend)
+    scans       pictures from scanned editions: search, leaves, triage, cut,
+                match, pick, import, status (no spend; see src/image_pass/scans)
 
 Filenames never change, so no ``[IMAGE:…]`` token in any text artefact is
 touched, and the first replacement of a file backs the original up to
@@ -85,6 +87,7 @@ from src.image_pass import composite as ip_composite  # noqa: E402
 from src.image_pass import cover_compose as ip_cover  # noqa: E402
 from src.image_pass import inventory as ip_inventory  # noqa: E402
 from src.image_pass import jobs as ip_jobs  # noqa: E402
+from src.image_pass.scans import pipeline as ip_scans  # noqa: E402
 
 _REPO_ROOT = Path(__file__).resolve().parent.parent
 
@@ -711,6 +714,49 @@ _APPLY_SCHEMA = {
 }
 
 
+def _parse_picks(value: str) -> dict[str, str]:
+    picks: dict[str, str] = {}
+    for part in (value or "").split(","):
+        if not part.strip():
+            continue
+        if "=" not in part:
+            _die(f"--picks takes plate=source pairs, comma-separated: {part!r}")
+        plate, source = (x.strip() for x in part.split("=", 1))
+        picks[plate] = source
+    if not picks:
+        _die("--picks is empty")
+    return picks
+
+
+def _cmd_scans(args: argparse.Namespace) -> int:
+    project_dir = _resolve_project(args.project)
+    action = args.scans_command
+    if action == "search":
+        out = ip_scans.search(
+            project_dir, title=args.title, author=args.author, ids=_split_ids(args.ids),
+            local_path=args.local, local_id=args.local_id, year=args.year,
+            first_year=args.first_year)
+    elif action == "leaves":
+        out = ip_scans.leaves(project_dir, sources=_split_ids(args.sources))
+    elif action == "triage":
+        rows = _load_json_list(args.json_file, ("rows", "plates"), "triage rows")
+        out = ip_scans.triage(project_dir, rows)
+    elif action == "cut":
+        out = ip_scans.cut(project_dir, plates=_split_ids(args.plates),
+                           sources=_split_ids(args.sources), dry_run=args.dry_run)
+    elif action == "match":
+        out = ip_scans.match(project_dir)
+    elif action == "pick":
+        out = ip_scans.pick(project_dir, _parse_picks(args.picks))
+    elif action == "import":
+        out = ip_scans.to_figures(project_dir, plates=_split_ids(args.plates),
+                                  include_matched=args.include_matched)
+    else:
+        out = ip_scans.status(project_dir)
+    _emit(out)
+    return 0 if out.get("status") == "ok" else 1
+
+
 _DISPATCH = {
     "inventory": _cmd_inventory,
     "backfill": _cmd_backfill,
@@ -724,6 +770,7 @@ _DISPATCH = {
     "apply": _cmd_apply,
     "revert": _cmd_revert,
     "verify": _cmd_verify,
+    "scans": _cmd_scans,
 }
 
 
@@ -1043,6 +1090,64 @@ def build_parser() -> argparse.ArgumentParser:
         "verify", help="tokens resolve, backups intact, ledger consistent (no spend)"
     )
     p_verify.add_argument("--project", required=True, help="project id or path")
+
+    p_scans = sub.add_parser(
+        "scans",
+        help="pictures from scanned editions: find, cut and bring in a book's plates (no spend)",
+    )
+    scans_sub = p_scans.add_subparsers(dest="scans_command", required=True)
+
+    s_search = scans_sub.add_parser(
+        "search", help="find scans on the Internet Archive, or add a scan or PDF of your own")
+    s_search.add_argument("--project", required=True, help="project id or path")
+    s_search.add_argument("--title", help="the book's title, as the edition printed it")
+    s_search.add_argument("--author", help="the author's surname")
+    s_search.add_argument("--ids", help="comma-separated Archive identifiers to add")
+    s_search.add_argument("--local", help="a folder of page images, or a PDF")
+    s_search.add_argument("--local-id", help="the id to give the --local source")
+    s_search.add_argument("--year", type=int,
+                          help="the --local scan's printing year (for the public-domain check)")
+    s_search.add_argument("--first-year", type=int,
+                          help="the year the pictures were first published, when a later "
+                          "printing carries them")
+
+    s_leaves = scans_sub.add_parser(
+        "leaves", help="fetch each scan's candidate leaves small, measure them, make sheets")
+    s_leaves.add_argument("--project", required=True, help="project id or path")
+    s_leaves.add_argument("--sources", help="comma-separated source ids (default: all usable)")
+
+    s_triage = scans_sub.add_parser(
+        "triage", help="record which leaf of which scan is which plate")
+    s_triage.add_argument("--project", required=True, help="project id or path")
+    s_triage.add_argument("--json-file", required=True,
+                          help="a list of {source, leaf, plate, rotate?, box?, tone?, "
+                          "caption?, facing_page?}")
+
+    s_cut = scans_sub.add_parser(
+        "cut", help="fetch the plates' leaves full size and cut each plate from each scan")
+    s_cut.add_argument("--project", required=True, help="project id or path")
+    s_cut.add_argument("--plates", help="comma-separated plate ids (default: all)")
+    s_cut.add_argument("--sources", help="comma-separated source ids (default: all)")
+    s_cut.add_argument("--dry-run", action="store_true",
+                       help="say how many cuts and downloads; fetch and write nothing")
+
+    s_match = scans_sub.add_parser(
+        "match", help="which plates are pictures the book already has")
+    s_match.add_argument("--project", required=True, help="project id or path")
+
+    s_pick = scans_sub.add_parser("pick", help="which scan each plate is taken from")
+    s_pick.add_argument("--project", required=True, help="project id or path")
+    s_pick.add_argument("--picks", required=True, help="plate=source pairs, comma-separated")
+
+    s_import = scans_sub.add_parser(
+        "import", help="the picked cuts into the figures plan (harness figures)")
+    s_import.add_argument("--project", required=True, help="project id or path")
+    s_import.add_argument("--plates", help="comma-separated plate ids (default: all)")
+    s_import.add_argument("--include-matched", action="store_true",
+                          help="also plates that match one of the book's images")
+
+    s_status = scans_sub.add_parser("status", help="where the scans, plates and picks stand")
+    s_status.add_argument("--project", required=True, help="project id or path")
 
     return parser
 
