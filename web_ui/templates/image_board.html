@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>{{ t.imgboard_title }} — {{ project_title }}</title>
     <link rel="stylesheet" href="{{ url_for('static', filename='reader.css') }}?v=7">
-    <link rel="stylesheet" href="{{ url_for('static', filename='image_board.css') }}?v=3">
+    <link rel="stylesheet" href="{{ url_for('static', filename='image_board.css') }}?v=4">
 </head>
 <body>
 <script>(function(){var t=localStorage.getItem('reader_theme');if(t)document.documentElement.dataset.theme=t;})()</script>
@@ -58,6 +58,9 @@
     </div>
 </div>
 
-<script src="{{ url_for('static', filename='image_board.js') }}?v=4"></script>
+{#- The scans workspace first: image_board.js mounts it when it draws the
+    New images tab. -#}
+<script src="{{ url_for('static', filename='image_board_scans.js') }}?v=1"></script>
+<script src="{{ url_for('static', filename='image_board.js') }}?v=5"></script>
 </body>
 </html>

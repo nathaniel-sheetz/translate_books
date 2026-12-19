@@ -6098,7 +6098,7 @@ def figures(
         result["instructions"] = (
             "Draft captions_es (and alt_es) for every figure with the book's glossary names, "
             "write them with `figures set --file`, then show the user the board at "
-            f"/figures/{project_dir.name} to check places and approve.")
+            f"/image-pass/{project_dir.name}#type=new&ws=scans to check places and approve.")
         return result
     if action == "set":
         edits, err = _read_edits_file(file)

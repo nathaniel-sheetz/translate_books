@@ -6,9 +6,13 @@ description: |
   images a book references, runs Codex on a ChatGPT subscription to produce
   candidates, shows every image on one board in the web UI where the user corrects
   the triage and picks, and swaps the approved one in under the original filename
-  with a backup. Subscription-only and fail-closed, no dollars.
+  with a backup. Subscription-only and fail-closed, no dollars. Also brings in a
+  book's pictures from scanned editions (Internet Archive, Wikimedia Commons, a
+  local scan or PDF), cut, ranked and placed, with no spend.
   Use when asked to "redo the images", "translate the text in this map", "clean up
-  the scans", "make a cover", "replace this illustration", or "image-pass".
+  the scans", "make a cover", "replace this illustration", "find the illustrations",
+  "this book has no pictures", "add the plates from another edition", "get better
+  scans of the pictures", or "image-pass".
 allowed-tools:
   - Bash
   - Read
@@ -20,7 +24,7 @@ allowed-tools:
 
 The work that used to be the ChatGPT web UI plus copying files into
 `projects/<slug>/images/` by hand. The deterministic surface is one non-interactive
-CLI — **`scripts/image_pass.py`** — with eleven subcommands that each print JSON.
+CLI — **`scripts/image_pass.py`** — with twelve subcommands that each print JSON.
 
 **Division of labour: you look, Codex draws, the user picks.** You `Read` each image
 and write its job. Codex only makes pixels. Nothing reaches `images/` until a human
@@ -47,7 +51,9 @@ four steps — art, band colour, layout drafts, in the book — with every candi
 swatch, proof and variant drawn for it kept and shown, the latest proof large beside
 them. There the user chooses a draft ("Use this"), approves one for the book, and
 leaves a note on the layout. `board` reports all of that under `cover` (step 5b).
-A link straight to it is the `url` with `#type=new` on the end.
+A link straight to it is the `url` with `#type=new` on the end. The same tab holds a
+second workspace, **Pictures from scans**, for plates brought in from a scanned edition
+(`#type=new&ws=scans`, below).
 
 Everything typed there is saved to `.harness/images/feedback.json`, and you read it
 back with `board`. So at each gate you **give the user the board's `url` and end the
@@ -77,9 +83,23 @@ format**. That is the whole design:
 Alt text is **not** this skill's business. The `:<alt>` half of a token is translated
 text and belongs to translate-harness.
 
+## Pictures from scans
+
+A book with **no pictures, fewer than another edition, or poor ones** gets them from
+a scanned edition instead of from Codex: `image_pass.py scans <search|leaves|triage|
+cut|match|candidates|import|pick|drop|status>`, no spend. You read the contact sheets
+and the cuts, code fetches, cuts and places, and the user picks per plate on the
+**Pictures from scans** workspace (`/image-pass/<slug>#type=new&ws=scans`). New plates
+are inserted by `harness figures apply`; a better scan of a picture the book has
+becomes candidate 9+ on its card and lands with `apply --from-board`.
+
+**Before any `scans` command, Read `references/scans.md`**: the flow, the triage rows,
+the copyright rule (an impression year is not the pictures' year), the gate, and what
+the Pollyanna run established.
+
 ## The CLI (read first)
 
-`python scripts/image_pass.py <inventory|backfill|triage|board|prepare|generate|check|composite|apply|revert|verify>`
+`python scripts/image_pass.py <inventory|backfill|triage|board|prepare|generate|check|composite|apply|revert|verify|scans>`
 prints one JSON object and mirrors it to
 `projects/<slug>/.harness/images/last_output.json` (`OUTPUT_JSON: <path>` on stderr) —
 **Read that file** rather than piping stdout through a second interpreter.
@@ -911,8 +931,10 @@ was two processes), a rejected model in a batch that mixes them, and `--limit`.
   board, never by you), `usage.jsonl` (one row per Codex run: wall time, outcome,
   `model`, `mode`, `concurrency`), `images.jsonl` (the ledger), `.generate.lock`
   (while a `generate` runs; one left by a killed run is broken by the next), `backfill/`
-  (the fetched scans), and `jobs/<id>/` holding `job.json`, `prompt.txt`, `cand_NN.png`
-  (with a `cand_NN.composite.json` beside a composite), `run_NN/` and `previous/`.
+  (the fetched scans), `scans/` (pictures from scanned editions: see
+  `references/scans.md`), and `jobs/<id>/` holding `job.json`, `prompt.txt`,
+  `cand_NN.png` (with a `cand_NN.composite.json` beside a composite and a
+  `cand_NN.scan.json` beside a scan candidate), `run_NN/` and `previous/`.
 - **A note typed on a card with no pick is not saved.** The board attaches a note to
   a verdict, so "send both back with my notes" reaches `board` only after the user
   clicks *Send back* on each card. If `picks` comes back empty, say that rather than

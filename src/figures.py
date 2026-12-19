@@ -780,7 +780,7 @@ def status(project_dir: Path) -> dict:
                         for f in figs]}
 
 
-# ── the board (/figures/<id>) ───────────────────────────────────────────────
+# ── the board (the image board's scans workspace, /image-pass/<id>) ───────
 
 
 def chapter_list(project_dir: Path) -> list[dict]:

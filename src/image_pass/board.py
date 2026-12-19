@@ -15,6 +15,10 @@ The cover is a made image, not a changed one, and gets more than a row: a
 **workspace** of ordered steps (art, band colour, layout, into the book), read
 from ``<project>/cover/`` and the drafts ``cover-compose`` keeps there.
 
+Pictures taken from scanned editions are a second workspace on the same tab,
+built by :mod:`src.image_pass.scans.board` and fetched apart; ``build`` only
+counts it into the tab.
+
 Nothing is cached and nothing is remembered between calls: the page shows what
 is on disk now, which is the point of a page a published picture is approved
 from.
@@ -56,6 +60,7 @@ from src.image_pass.apply import (
     aspect_drift,
 )
 from src.image_pass.composite import load_sidecar
+from src.image_pass.scans.pipeline import load_scan_sidecar
 from src.image_pass.cover_compose import TemplateError, kept_art, load_spec
 from src.image_pass.inventory import build_rows, find_cover, probe_image
 from src.image_pass.jobs import (
@@ -840,9 +845,16 @@ def build(project_dir: Path) -> dict[str, Any]:
                 "regions": made_from.get("regions") or [],
                 "changed_share": made_from.get("changed_share"),
             } if made_from else None
+            # A better scan of the picture, cut from another edition
+            # (`scans candidates`): which scan, which leaf.
+            scanned = load_scan_sidecar(path)
+            picture["scan"] = {
+                field: scanned.get(field) for field in ("plate", "source", "leaf", "caption")
+            } if scanned else None
             # Two models can fill the candidates of one job; which made this one
             # is otherwise only in the usage log.
-            picture["model"] = None if made_from else made_by.get((job["id"], number))
+            picture["model"] = (None if made_from or scanned
+                                else made_by.get((job["id"], number)))
             picture["flags"] = flags
             picture["check"] = (
                 {"ok": check.get("ok"), "finding": check.get("finding") or ""} if check else None
@@ -922,10 +934,20 @@ def build(project_dir: Path) -> dict[str, Any]:
             "pick": pick,
         })
 
+    # The pictures-from-scans workspace sits on the New images tab beside the
+    # cover's; its own state is fetched apart (src.image_pass.scans.board).
+    from src.image_pass.scans import board as scans_board
+
+    scans = scans_board.counts(project_dir)
+    if scans["active"]:
+        tracks[TRACK_NEW]["images"] += 1
+        tracks[TRACK_NEW]["waiting"] += scans["waiting"]
+
     return {
         "status": "ok",
         "project": project_dir.name,
         "images": images,
+        "scans": scans,
         "unreferenced": unreferenced,
         "counts": {
             "images": len(images),
@@ -1011,6 +1033,7 @@ def summary(project_dir: Path) -> dict[str, Any]:
                         "flags": c["flags"],
                         "checked": c["check"] is not None,
                         "composite": c["composite"],
+                        "scan": c.get("scan"),
                         "model": c["model"],
                     }
                     for c in image["candidates"]
@@ -1045,10 +1068,13 @@ def summary(project_dir: Path) -> dict[str, Any]:
                 "design": workspace["design"],
             }
     counts = {key: value for key, value in board["counts"].items() if key != "tracks"}
+    from src.image_pass.scans import board as scans_board
+
     return {
         "status": "ok",
         "project": board["project"],
         "cover": cover,
+        "scans": scans_board.summary(project_dir),
         "counts": {
             **counts,
             "design_waiting": len(((cover or {}).get("design") or {}).get("waiting") or []),

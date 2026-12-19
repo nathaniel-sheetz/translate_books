@@ -341,6 +341,10 @@
         });
         fig.appendChild(cap);
         if (pic.composite) fig.appendChild(el('p', 'ib-composite', compositeLine(pic.composite)));
+        if (pic.scan) {
+            fig.appendChild(el('p', 'ib-composite',
+                               fill(S.scan_candidate, { source: pic.scan.source, leaf: pic.scan.leaf })));
+        }
 
         if (pic.check) {
             var check = el('p', 'ib-check ' + (pic.check.ok ? 'ib-check-ok' : 'ib-check-bad'));
@@ -799,15 +803,18 @@
     function renderBoard() {
         var top = window.scrollY;
         board.textContent = '';
-        if (!state.images.length) {
+        var scans = state.scans && state.scans.active && window.ScansWorkspace;
+        if (!state.images.length && !scans) {
             board.appendChild(el('p', 'empty-state', S.empty));
             return;
         }
         if (track() === 'new') {
-            /* No stages to group by: each made image is a workspace of its own. */
+            /* No stages to group by: each made image is a workspace of its own,
+               and pictures from scans are one more, drawn by its own script. */
             state.images.forEach(function (row) {
                 if (row.track === 'new') board.appendChild(buildCard(row));
             });
+            if (scans) window.ScansWorkspace.mount(board, state.scans);
             window.scrollTo(0, top);
             return;
         }
@@ -1043,6 +1050,7 @@
             state.images = data.images;
             state.counts = data.counts;
             state.stages = data.stages;
+            state.scans = data.scans;
             renderFilters();
             renderBoard();
         }).catch(function () {
@@ -1144,6 +1152,20 @@
         lightbox.hidden = false;
         showLightbox();
     }
+
+    /* For the scans workspace: pictures that belong to no image row. */
+    window.ImageBoard = {
+        strings: S,
+        project: PROJECT,
+        openPictures: function (pictures, index) {
+            lb.pics = pictures;
+            lb.at = index || 0;
+            lb.zoom = 0;
+            lightbox.hidden = false;
+            showLightbox();
+        },
+        lightboxOpen: function () { return !lightbox.hidden; }
+    };
 
     function closeLightbox() {
         lightbox.hidden = true;

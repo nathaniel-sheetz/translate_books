@@ -22,7 +22,8 @@ Subcommands, each printing exactly one JSON object:
     revert      restore originals from images_original/           (no spend)
     verify      tokens resolve, backups intact, ledger consistent (no spend)
     scans       pictures from scanned editions: search, leaves, triage, cut,
-                match, pick, import, status (no spend; see src/image_pass/scans)
+                match, pick, drop, candidates, import, status
+                (no spend; see src/image_pass/scans)
 
 Filenames never change, so no ``[IMAGE:…]`` token in any text artefact is
 touched, and the first replacement of a file backs the original up to
@@ -735,7 +736,7 @@ def _cmd_scans(args: argparse.Namespace) -> int:
         out = ip_scans.search(
             project_dir, title=args.title, author=args.author, ids=_split_ids(args.ids),
             local_path=args.local, local_id=args.local_id, year=args.year,
-            first_year=args.first_year)
+            first_year=args.first_year, commons_query=args.commons)
     elif action == "leaves":
         out = ip_scans.leaves(project_dir, sources=_split_ids(args.sources))
     elif action == "triage":
@@ -748,6 +749,11 @@ def _cmd_scans(args: argparse.Namespace) -> int:
         out = ip_scans.match(project_dir)
     elif action == "pick":
         out = ip_scans.pick(project_dir, _parse_picks(args.picks))
+    elif action == "drop":
+        out = ip_scans.drop(project_dir, args.source, dropped=not args.undo)
+    elif action == "candidates":
+        out = ip_scans.candidates(project_dir, plates=_split_ids(args.plates),
+                                  dry_run=args.dry_run)
     elif action == "import":
         out = ip_scans.to_figures(project_dir, plates=_split_ids(args.plates),
                                   include_matched=args.include_matched)
@@ -1098,13 +1104,16 @@ def build_parser() -> argparse.ArgumentParser:
     scans_sub = p_scans.add_subparsers(dest="scans_command", required=True)
 
     s_search = scans_sub.add_parser(
-        "search", help="find scans on the Internet Archive, or add a scan or PDF of your own")
+        "search", help="find scans on the Internet Archive or pictures on Wikimedia Commons, "
+        "or add a scan or PDF of your own")
     s_search.add_argument("--project", required=True, help="project id or path")
     s_search.add_argument("--title", help="the book's title, as the edition printed it")
     s_search.add_argument("--author", help="the author's surname")
     s_search.add_argument("--ids", help="comma-separated Archive identifiers to add")
     s_search.add_argument("--local", help="a folder of page images, or a PDF")
     s_search.add_argument("--local-id", help="the id to give the --local source")
+    s_search.add_argument("--commons", help="a Wikimedia Commons search (the book's title and "
+                          "illustrator): free single pictures, each under its own licence")
     s_search.add_argument("--year", type=int,
                           help="the --local scan's printing year (for the public-domain check)")
     s_search.add_argument("--first-year", type=int,
@@ -1138,6 +1147,20 @@ def build_parser() -> argparse.ArgumentParser:
     s_pick = scans_sub.add_parser("pick", help="which scan each plate is taken from")
     s_pick.add_argument("--project", required=True, help="project id or path")
     s_pick.add_argument("--picks", required=True, help="plate=source pairs, comma-separated")
+
+    s_drop = scans_sub.add_parser(
+        "drop", help="leave a scan out of the ranking and picks (or --undo)")
+    s_drop.add_argument("--project", required=True, help="project id or path")
+    s_drop.add_argument("--source", required=True, help="the source id")
+    s_drop.add_argument("--undo", action="store_true", help="take the scan back")
+
+    s_cands = scans_sub.add_parser(
+        "candidates", help="plates that are one of the book's pictures, as candidates on "
+        "their cards (lands with apply --from-board)")
+    s_cands.add_argument("--project", required=True, help="project id or path")
+    s_cands.add_argument("--plates", help="comma-separated plate ids (default: all matched)")
+    s_cands.add_argument("--dry-run", action="store_true",
+                         help="say what would be made and which jobs prepared; write nothing")
 
     s_import = scans_sub.add_parser(
         "import", help="the picked cuts into the figures plan (harness figures)")

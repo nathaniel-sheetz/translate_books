@@ -7,6 +7,9 @@ The ``image_pass.py scans`` commands, over ``.harness/images/scans/scans.json``.
     cut      fetch those leaves full size and cut each plate from each scan
     match    are a plate's cuts alike; is a plate one the book already has
     pick     which scan each plate is taken from
+    drop     leave a scan out of the ranking and picks
+    recut    one plate from one scan again, with a hand box (the board's box editor)
+    candidates  a plate that is one of the book's pictures, as a candidate on its card
     import   the picked cuts into the figures plan (``harness figures``)
     status   where it all stands
 
@@ -18,6 +21,8 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
+from urllib.parse import urlencode
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, Optional
@@ -28,6 +33,7 @@ from src.image_pass.scans import cut as cutter
 from src.image_pass.scans import leaves as lv
 from src.image_pass.scans import match as mt
 from src.image_pass.scans import quality as qa
+from src.image_pass.scans.sources import commons
 from src.image_pass.scans.sources import ia
 from src.image_pass.scans.sources import local
 
@@ -79,15 +85,40 @@ def _pd(source: dict[str, Any]) -> None:
 def search(project_dir: Path, *, title: Optional[str] = None, author: Optional[str] = None,
            ids: Optional[list[str]] = None, local_path: Optional[str] = None,
            local_id: Optional[str] = None, year: Optional[int] = None,
-           first_year: Optional[int] = None, fetch: sc.Fetch = sc.http_get) -> dict[str, Any]:
+           first_year: Optional[int] = None, commons_query: Optional[str] = None,
+           fetch: sc.Fetch = sc.http_get) -> dict[str, Any]:
     """Add sources: Archive scans matching ``title``/``author``, Archive items
-    by ``ids``, and/or a local folder or PDF. Sources already known keep what
-    was found in them."""
+    by ``ids``, a local folder or PDF, and/or the pictures a Wikimedia Commons
+    search finds. Sources already known keep what was found in them."""
     project_dir = Path(project_dir)
-    if not (title or ids or local_path):
-        return _err("give --title (and --author), --ids, or --local")
+    if not (title or ids or local_path or commons_query):
+        return _err("give --title (and --author), --ids, --local or --commons")
     state = sc.load_state(project_dir)
     added, kept, errors = [], [], []
+    if commons_query:
+        slug = re.sub(r"[^a-z0-9]+", "-", commons_query.lower()).strip("-")[:50] or "search"
+        sid = f"commons-{slug}"
+        if sid in state["sources"]:
+            kept.append(sid)
+        else:
+            try:
+                got = commons.search(commons_query, fetch=fetch)
+            except Exception as exc:  # noqa: BLE001
+                return _err(f"Wikimedia Commons search failed: {exc}")
+            state["sources"][sid] = {
+                "id": sid, "kind": "commons", "title": f"Wikimedia Commons: {commons_query}",
+                "query": commons_query, "files": got["files"], "rejected": got["rejected"],
+                "imagecount": len(got["files"]), "restricted": False,
+                "url": "https://commons.wikimedia.org/w/index.php?" + urlencode(
+                    {"search": commons_query, "title": "Special:MediaSearch", "type": "image"}),
+                # Each file's own licence was checked as it was found.
+                "public_domain": True,
+                "pd_why": "Wikimedia Commons: each picture under its own free licence",
+            }
+            added.append(sid)
+            if not got["files"]:
+                errors.append({"id": sid, "error": "no free single pictures found",
+                               "left_out": len(got["rejected"])})
     found: list[dict[str, Any]] = []
     if title:
         state["query"] = {"title": title, "author": author}
@@ -150,7 +181,9 @@ def search(project_dir: Path, *, title: Optional[str] = None, author: Optional[s
 
 def _source_row(source: dict[str, Any]) -> dict[str, Any]:
     skip = None
-    if source.get("restricted"):
+    if source.get("dropped"):
+        skip = "dropped on the board"
+    elif source.get("restricted"):
         skip = "lending only (access-restricted): no page images"
     elif source.get("public_domain") is False:
         skip = source.get("pd_why")
@@ -163,6 +196,7 @@ def _source_row(source: dict[str, Any]) -> dict[str, Any]:
         "date": source.get("date"), "year": source.get("year"), "holder": source.get("holder"),
         "imagecount": source.get("imagecount") or source.get("pages"),
         "public_domain": source.get("public_domain"), "skip": skip, "usable": skip is None,
+        "dropped": bool(source.get("dropped")),
         "candidates": len([c for c in source.get("candidates") or [] if not c.get("dropped")]),
         "sheets": source.get("sheets") or [], "url": source.get("url") or source.get("path"),
     }
@@ -228,6 +262,16 @@ def _ia_leaves(project_dir: Path, source: dict[str, Any], fetch: sc.Fetch) -> di
     return {"rows": rows, "failed": failed, "list": listed}
 
 
+def _commons_leaves(project_dir: Path, source: dict[str, Any], fetch: sc.Fetch) -> dict[str, Any]:
+    files = source.get("files") or []
+    if not files:
+        return {"skip": "no free single pictures in this search"}
+    rows = [{"leaf": f["leaf"], "title": f["title"]} for f in files]
+    failed = _download([(f["thumb"] or f["url"], _leaf_file(project_dir, source["id"], f["leaf"], "small"))
+                        for f in files], fetch)
+    return {"rows": rows, "failed": failed}
+
+
 def _local_leaves(project_dir: Path, source: dict[str, Any]) -> dict[str, Any]:
     from PIL import Image
 
@@ -273,7 +317,9 @@ def leaves(project_dir: Path, *, sources: Optional[list[str]] = None,
             continue
         source.pop("error", None)
         try:
-            got = (_local_leaves(project_dir, source) if source.get("kind") == "local"
+            kind = source.get("kind")
+            got = (_local_leaves(project_dir, source) if kind == "local"
+                   else _commons_leaves(project_dir, source, fetch) if kind == "commons"
                    else _ia_leaves(project_dir, source, fetch))
         except Exception as exc:  # noqa: BLE001
             source["error"] = f"could not read the scan: {exc}"
@@ -288,7 +334,8 @@ def leaves(project_dir: Path, *, sources: Optional[list[str]] = None,
             if not small.is_file():
                 continue
             stats = lv.ink_stats(small)
-            dropped = lv.verdict(stats, r.get("words"))
+            # A Commons file is a picture by definition: none is a blank or text page.
+            dropped = None if source.get("kind") == "commons" else lv.verdict(stats, r.get("words"))
             candidates.append({**r, **stats, "score": lv.score(stats), "dropped": dropped})
         keep = [c for c in candidates if not c["dropped"]]
         if source.get("kind") == "local" and len(keep) > LOCAL_SHEET_MAX:
@@ -298,7 +345,8 @@ def leaves(project_dir: Path, *, sources: Optional[list[str]] = None,
                 if c["leaf"] in cut_off:
                     c["dropped"] = "ranked out"
             keep = sorted(best, key=lambda c: c["leaf"])
-        labels = [(f"{c['leaf']}" + (f"  after p.{c['after']}" if c.get("after") else ""),
+        labels = [(f"{c['leaf']}" + (f"  after p.{c['after']}" if c.get("after") else "")
+                   + (f"  {c['title'][5:40]}" if c.get("title") else ""),
                    _leaf_file(project_dir, sid, c["leaf"], "small")) for c in keep]
         sheets = lv.contact_sheets(labels, sc.scans_dir(project_dir) / "sheets" / sid)
         source["candidates"] = candidates
@@ -414,12 +462,24 @@ def _cut_key(entry: dict[str, Any], size: tuple[int, int]) -> str:
     return hashlib.sha1(sig.encode()).hexdigest()[:12]
 
 
+# A box past every edge: the cutter clamps it to the picture.
+WHOLE_PAGE = [0, 0, 10 ** 6, 10 ** 6]
+
+
 def _full_page(project_dir: Path, source: dict[str, Any], leaf: int) -> tuple[Optional[str], Path]:
     """``(url to fetch or None, where the full page is)``."""
     path = _leaf_file(project_dir, source["id"], leaf, "full")
     if source.get("kind") == "local":
         return None, path
+    if source.get("kind") == "commons":
+        found = _commons_file(source, leaf)
+        return (found or {}).get("url"), path
     return ia.leaf_url(source["id"], source["zip"], leaf, 0), path
+
+
+def _commons_file(source: dict[str, Any], leaf: int) -> Optional[dict[str, Any]]:
+    files = source.get("files") or []
+    return files[leaf - 1] if 1 <= leaf <= len(files) else None
 
 
 def cut(project_dir: Path, *, plates: Optional[list[str]] = None,
@@ -469,11 +529,16 @@ def cut(project_dir: Path, *, plates: Optional[list[str]] = None,
         if not page.is_file():
             errors.append({"plate": pid, "source": sid, "error": "page not downloaded"})
             continue
-        result = cutter.cut(page, box=entry.get("box"), rotate=entry.get("rotate", "none"),
+        # A Commons file is already the picture: all of it, unless boxed by hand.
+        whole = source.get("kind") == "commons" and not entry.get("box")
+        result = cutter.cut(page, box=WHOLE_PAGE if whole else entry.get("box"),
+                            rotate=entry.get("rotate", "none"), snap_edges=not whole,
                             tone=entry.get("tone", "auto"), max_width=size[0], quality=size[1],
                             out_book=sc.cut_path(project_dir, pid, sid),
                             out_full=sc.full_path(project_dir, pid, sid),
                             full_quality=sc.FULL_QUALITY)
+        if whole and not result.get("error"):
+            result["box_from"] = "whole"
         if result.get("error"):
             entry.pop("cut", None)
             entry.pop("cut_key", None)
@@ -498,8 +563,10 @@ def cut(project_dir: Path, *, plates: Optional[list[str]] = None,
 
 def _rank_and_pick(project_dir: Path, state: dict[str, Any]) -> list[dict[str, Any]]:
     warnings = []
+    dropped = {sid for sid, s in state["sources"].items() if s.get("dropped")}
     for pid, plate in state["plates"].items():
-        cut_entries = {sid: e for sid, e in plate["sources"].items() if e.get("cut")}
+        cut_entries = {sid: e for sid, e in plate["sources"].items()
+                       if e.get("cut") and sid not in dropped}
         if not cut_entries:
             plate["rank"] = []
             continue
@@ -560,12 +627,244 @@ def pick(project_dir: Path, picks: dict[str, str]) -> dict[str, Any]:
             problems.append(f"unknown plate {pid!r}")
         elif not (plate["sources"].get(sid) or {}).get("cut"):
             problems.append(f"{pid}: no cut from {sid!r}")
+        elif (state["sources"].get(sid) or {}).get("dropped"):
+            problems.append(f"{pid}: {sid!r} was dropped")
     if problems:
         return _err("nothing picked: " + "; ".join(problems))
     for pid, sid in picks.items():
         state["plates"][pid]["pick"], state["plates"][pid]["pick_by"] = sid, "user"
     sc.save_state(project_dir, state)
-    return _ok(plates=_plate_rows(project_dir, state))
+    refreshed = [pid for pid in picks if _refresh_figure(project_dir, state, pid)]
+    return _ok(plates=_plate_rows(project_dir, state), figures_refreshed=refreshed)
+
+
+def drop(project_dir: Path, source_id: str, dropped: bool = True) -> dict[str, Any]:
+    """Leave a scan out (or take it back): its cuts are no longer ranked or
+    picked, and ``leaves`` passes it by. Plates whose pick it was are picked
+    again from the rest."""
+    project_dir = Path(project_dir)
+    state = sc.load_state(project_dir)
+    source = state["sources"].get(source_id)
+    if not source:
+        return _err(f"unknown source {source_id!r}")
+    if dropped:
+        source["dropped"] = True
+    else:
+        source.pop("dropped", None)
+    before = {pid: p.get("pick") for pid, p in state["plates"].items()}
+    for plate in state["plates"].values():
+        if dropped and plate.get("pick") == source_id:
+            plate["pick"], plate["pick_by"] = None, None
+    _rank_and_pick(project_dir, state)
+    for plate in state["plates"].values():
+        if plate.get("pick") and plate["pick"] not in (plate.get("rank") or []):
+            plate["pick"], plate["pick_by"] = None, None
+    sc.save_state(project_dir, state)
+    moved = [pid for pid, p in state["plates"].items() if p.get("pick") != before[pid]]
+    for pid in moved:
+        _refresh_figure(project_dir, state, pid)
+    return _ok(source=_source_row(source), repicked=moved,
+               plates=_plate_rows(project_dir, state))
+
+
+def _offline(url: str) -> bytes:
+    raise OSError("not downloaded yet: run `scans cut` from the agent first")
+
+
+def recut(project_dir: Path, plate_id: str, source_id: str, *,
+          box: Optional[list[int]] = None, rotate: Optional[str] = None,
+          tone: Optional[str] = None) -> dict[str, Any]:
+    """Cut one plate from one scan again with a hand box (``None`` for the
+    found one) and a turn. Works only from a page already on disk: nothing is
+    downloaded."""
+    project_dir = Path(project_dir)
+    state = sc.load_state(project_dir)
+    plate = state["plates"].get(plate_id)
+    entry = (plate or {}).get("sources", {}).get(source_id)
+    if not entry:
+        return _err(f"no cut of {plate_id!r} from {source_id!r}")
+    try:
+        box = _box(box)
+    except ValueError as exc:
+        return _err(str(exc))
+    if rotate is not None and rotate not in sc.ROTATIONS:
+        return _err(f"rotate is one of {list(sc.ROTATIONS)}")
+    if tone is not None and tone not in sc.TONES:
+        return _err(f"tone is one of {list(sc.TONES)}")
+    source = state["sources"].get(source_id) or {}
+    url, page = _full_page(project_dir, source, entry["leaf"])
+    if url and not page.is_file():
+        return _err("the page is not downloaded yet: ask the agent to run `scans cut`")
+    entry["box"] = box
+    if rotate is not None:
+        entry["rotate"] = rotate
+    if tone is not None:
+        entry["tone"] = tone
+    sc.save_state(project_dir, state)
+    done = cut(project_dir, plates=[plate_id], sources=[source_id], fetch=_offline)
+    if done["status"] != "ok":
+        return done
+    if done["errors"]:
+        return _err(done["errors"][0]["error"], plates=done["plates"])
+    return done
+
+
+def _provenance(source: dict[str, Any], sid: str, entry: dict[str, Any]) -> dict[str, Any]:
+    if source.get("kind") == "commons":
+        found = _commons_file(source, entry["leaf"]) or {}
+        return {"source": sid, "kind": "commons", "url": found.get("page"),
+                "title": found.get("title"), "creator": found.get("artist"),
+                "date": found.get("date"), "holder": "Wikimedia Commons",
+                "leaf": entry["leaf"], "public_domain": found.get("licence"),
+                "licence": found.get("licence"), "attribution": found.get("attribution")}
+    return {"source": sid, "kind": source.get("kind"),
+            "url": source.get("url") or source.get("path"),
+            "title": source.get("title"), "creator": source.get("creator"),
+            "date": source.get("date"), "holder": source.get("holder"),
+            "leaf": entry["leaf"], "public_domain": source.get("pd_why")}
+
+
+def _refresh_figure(project_dir: Path, state: dict[str, Any], plate_id: str) -> bool:
+    """Point the plate's figure, if it has one not yet in the book, at the
+    plate's picked cut."""
+    from src import figures
+
+    plate = state["plates"].get(plate_id) or {}
+    sid = plate.get("pick")
+    if not sid:
+        return False
+    plan = figures.load_plan(project_dir)
+    fig = next((f for f in plan.get("figures", []) if f.get("id") == plate_id), None)
+    path = sc.cut_path(project_dir, plate_id, sid)
+    if not fig or fig.get("status") == "inserted" or not path.is_file():
+        return False
+    entry = plate["sources"][sid]
+    fig["src"] = str(path.resolve())
+    fig["leaf"] = entry["leaf"]
+    fig["provenance"] = _provenance(state["sources"].get(sid) or {}, sid, entry)
+    figures.save_plan(project_dir, plan)
+    return True
+
+
+# ── a better scan of a picture the book has: a candidate on its card ─────────
+
+# Composites take 5 to 8 (after the 4 `generate` can fill); scan candidates
+# start here, so neither ever sits in the other's slot.
+FIRST_SCAN_CANDIDATE = 9
+SCAN_SIDECAR = ".scan.json"
+
+
+def scan_sidecar_path(candidate: Path) -> Path:
+    return Path(candidate).with_name(Path(candidate).stem + SCAN_SIDECAR)
+
+
+def load_scan_sidecar(candidate: Path) -> Optional[dict[str, Any]]:
+    """What a scan candidate was cut from, or ``None`` for any other candidate
+    (and for a file regenerated over it since)."""
+    from src.image_pass import ledger
+
+    doc = _read_json(scan_sidecar_path(candidate))
+    if not isinstance(doc, dict) or not Path(candidate).is_file():
+        return None
+    if doc.get("sha256") != ledger.sha256_file(Path(candidate)):
+        return None
+    return doc
+
+
+def candidates(project_dir: Path, *, plates: Optional[list[str]] = None,
+               dry_run: bool = False) -> dict[str, Any]:
+    """Each plate that ``match`` found to be one of the book's pictures, as a
+    candidate on that picture's card: ``cand_NN.png`` (from 9) in its job's
+    folder, with ``cand_NN.scan.json`` saying where it was cut from. A picture
+    with no job gets a ``restore`` job prepared for it (nothing is drawn). The
+    user picks it on the board and ``apply --from-board`` lands it."""
+    from src.image_pass import image_key, images_dir, ledger
+    from src.image_pass.jobs import candidate_path, existing_candidates, load_manifest
+    from src.image_pass.jobs import prepare as prepare_jobs
+
+    project_dir = Path(project_dir)
+    state = sc.load_state(project_dir)
+    todo, skipped = [], []
+    for pid, plate in sorted(state["plates"].items(), key=lambda kv: (kv[1].get("order", 0), kv[0])):
+        if plates and pid not in plates:
+            continue
+        key = plate.get("replaces")
+        if not key:
+            continue
+        sid = plate.get("pick")
+        full = sc.full_path(project_dir, pid, sid) if sid else None
+        if not sid or not full.is_file():
+            skipped.append({"plate": pid, "why": "no cut picked: run `scans cut`"})
+            continue
+        if not (images_dir(project_dir) / image_key(key)).is_file():
+            skipped.append({"plate": pid, "why": f"the book has no file {key!r} any more"})
+            continue
+        todo.append((pid, plate, sid, image_key(key), full))
+    if not todo:
+        return _err("no plate matches one of the book's pictures: run `scans match`",
+                    skipped=skipped)
+
+    jobs = {job["image"]: job for job in load_manifest(project_dir)["jobs"]}
+    new_jobs = [{
+        "image": key, "mode": "restore", "candidates": 1,
+        "instruction": ("Restore this scanned illustration: clean the paper tone, specks and "
+                        "halftone moire, keep every line of the drawing. (A better scan of it "
+                        "is already a candidate on the board; draw this one only if asked.)"),
+    } for key in sorted({t[3] for t in todo} - set(jobs))]
+    if dry_run:
+        return _ok(dry_run=True, planned=[{"plate": t[0], "image": t[3], "source": t[2]}
+                                          for t in todo],
+                   jobs_to_prepare=[j["image"] for j in new_jobs], skipped=skipped)
+    if new_jobs:
+        prepared = prepare_jobs(project_dir, new_jobs)
+        if prepared.get("status") != "ok":
+            return _err("could not prepare a job for the picture(s): "
+                        + str(prepared.get("error")), prepare=prepared)
+        jobs = {job["image"]: job for job in load_manifest(project_dir)["jobs"]}
+
+    width, _quality = sc.book_size(project_dir)
+    made = []
+    for pid, plate, sid, key, full in todo:
+        job_dir = Path(jobs[key]["job_dir"])
+        number = None
+        for n in existing_candidates(job_dir):
+            side = _read_json(scan_sidecar_path(candidate_path(job_dir, n)))
+            if isinstance(side, dict) and side.get("plate") == pid:
+                number = n  # this plate's candidate: made again in place
+        if number is None:
+            number = max([FIRST_SCAN_CANDIDATE - 1, *existing_candidates(job_dir)]) + 1
+        target = candidate_path(job_dir, number)
+        from PIL import Image
+
+        with Image.open(full) as opened:
+            picture = cutter.shrink(opened.convert("RGB") if opened.mode not in ("L", "RGB")
+                                    else opened.copy(), width)
+        tmp = target.with_suffix(".tmp.png")
+        picture.save(tmp, format="PNG", optimize=True)
+        tmp.replace(target)
+        entry = plate["sources"][sid]
+        source = state["sources"].get(sid) or {}
+        sidecar = {
+            "version": 1, "created": ledger.now_stamp(), "sha256": ledger.sha256_file(target),
+            "plate": pid, "caption": plate.get("caption_en"), "source": sid,
+            "leaf": entry["leaf"], "box": (entry.get("cut") or {}).get("snapped"),
+            "rotate": entry.get("rotate"), "size": list(picture.size),
+            "provenance": _provenance(source, sid, entry),
+        }
+        side = scan_sidecar_path(target)
+        tmp = side.with_name(f".{side.name}.tmp")
+        tmp.write_text(json.dumps(sidecar, ensure_ascii=False, indent=2), encoding="utf-8")
+        tmp.replace(side)
+        plate["candidate"] = {"image": key, "number": number, "sha256": sidecar["sha256"]}
+        made.append({"plate": pid, "image": key, "candidate": number, "path": str(target),
+                     "size": list(picture.size)})
+    sc.save_state(project_dir, state)
+    return _ok(made=made, jobs_prepared=[j["image"] for j in new_jobs], skipped=skipped,
+               instructions=(
+                   "Each is a candidate on its picture's card on the Existing images tab. Give "
+                   f"the user /image-pass/{project_dir.name}#type=existing to pick, then "
+                   "`apply --from-board`. Do not `generate` the restore job prepared for a "
+                   "picture unless the user asks for a drawn restore as well."))
 
 
 # ── import into the figures plan ────────────────────────────────────────────
@@ -611,11 +910,7 @@ def to_figures(project_dir: Path, *, plates: Optional[list[str]] = None,
             "captions": [{"text": plate["caption_en"]}] if plate.get("caption_en") else [],
             "leaf": entry["leaf"], "facing_page": plate.get("facing_page"),
             "facing_text": _facing_text(project_dir, sid, plate.get("facing_page")),
-            "provenance": {"source": sid, "kind": source.get("kind"),
-                           "url": source.get("url") or source.get("path"),
-                           "title": source.get("title"), "creator": source.get("creator"),
-                           "date": source.get("date"), "holder": source.get("holder"),
-                           "leaf": entry["leaf"], "public_domain": source.get("pd_why")},
+            "provenance": _provenance(source, sid, entry),
         })
     if not rows:
         return _err("no plate to import", skipped=skipped)
@@ -625,7 +920,8 @@ def to_figures(project_dir: Path, *, plates: Optional[list[str]] = None,
     return _ok(**result, skipped=skipped, instructions=(
         "Draft captions_es (and alt_es, alt_en) for every figure from the translation's "
         "aligned sentences, write them with `harness figures set --file`, check the places, "
-        f"then give the user the board at /figures/{project_dir.name} to approve."))
+        f"then give the user the board at /image-pass/{project_dir.name}#type=new&ws=scans "
+        "to approve."))
 
 
 # ── status ──────────────────────────────────────────────────────────────────

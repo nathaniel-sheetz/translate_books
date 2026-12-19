@@ -386,3 +386,263 @@ def test_a_local_folder_is_a_source(book, tmp_path):
     out = pipeline.leaves(book, sources=["local-scan"])
     src = out["sources"][0]
     assert src["candidates"] == 3 and src["on_sheets"] == 1
+
+
+# ── the board workspace (src/image_pass/scans/board.py and its routes) ─────
+
+
+@pytest.fixture
+def cut_book(book):
+    fake = FakeArchive()
+    pipeline.search(book, ids=["big", "small"], fetch=fake)
+    pipeline.leaves(book, fetch=fake)
+    pipeline.triage(book, [{"source": "big", "leaf": 5, "plate": "mirror", "rotate": "cw",
+                            "caption": CAPTION, "facing_page": "82"},
+                           {"source": "small", "leaf": 5, "plate": "mirror", "rotate": "cw"}])
+    assert pipeline.cut(book, fetch=fake)["status"] == "ok"
+    assert pipeline.to_figures(book)["status"] == "ok"
+    return book
+
+
+def test_the_workspace_shows_each_step_from_disk(cut_book):
+    from src.image_pass.scans import board
+
+    state = board.build(cut_book)
+    assert [s["id"] for s in state["steps"]] == list(board.STEPS)
+    plate = state["plates"][0]
+    assert plate["pick"] == "big" and plate["figure"] == {"id": "mirror", "status": "draft"}
+    assert [(c["source"], c["rank"]) for c in plate["cells"]] == [("big", 1), ("small", 2)]
+    big = plate["cells"][0]
+    assert big["cut"]["rel"] == "cuts/mirror/big.jpg"
+    assert big["page"]["rel"] == "cache/big/full/leaf0005.jpg"
+    assert big["rotate"] == "cw" and big["box_from"] == "auto"
+    assert [s["id"] for s in state["sources"] if s["in_use"]] == ["big", "small"]
+    assert len(state["figures"]) == 1
+    # No Spanish caption yet: nothing for the user to approve.
+    assert board.counts(cut_book) == {**board.counts(cut_book), "active": True, "waiting": 0}
+
+
+def test_a_pick_on_the_board_moves_the_figure_to_that_cut(cut_book):
+    from src.image_pass.scans import board
+
+    assert board.save(cut_book, {"action": "pick", "plate": "mirror",
+                                 "source": "small"})["status"] == "ok"
+    fig = figures.load_plan(cut_book)["figures"][0]
+    assert fig["src"].endswith(str(Path("cuts/mirror/small.jpg")))
+    assert fig["provenance"]["source"] == "small"
+    assert board.summary(cut_book)["user_picks"] == {"mirror": "small"}
+
+
+def test_a_scan_left_out_gives_up_its_picks_until_taken_back(cut_book):
+    from src.image_pass.scans import board
+
+    out = board.save(cut_book, {"action": "drop", "source": "big", "dropped": True})
+    assert out["status"] == "ok" and out["repicked"] == ["mirror"]
+    state = board.build(cut_book)
+    assert state["plates"][0]["pick"] == "small"
+    assert next(s for s in state["sources"] if s["id"] == "big")["dropped"]
+    assert board.save(cut_book, {"action": "pick", "plate": "mirror",
+                                 "source": "big"})["status"] == "error"
+    reported = pipeline.leaves(cut_book, fetch=FakeArchive())["sources"]
+    assert [r["id"] for r in reported] == ["small"]  # `leaves` passes it by
+    board.save(cut_book, {"action": "drop", "source": "big", "dropped": False})
+    assert board.build(cut_book)["plates"][0]["pick"] == "big"
+
+
+def test_a_hand_box_recuts_from_the_page_on_disk_and_never_downloads(cut_book):
+    from src.image_pass.scans import board
+
+    out = board.save(cut_book, {"action": "recut", "plate": "mirror", "source": "big",
+                                "box": [400, 500, 1400, 2000], "rotate": "none"})
+    assert out["status"] == "ok", out
+    cell = board.build(cut_book)["plates"][0]["cells"][0]
+    assert cell["box_from"] == "hand" and cell["rotate"] == "none"
+    assert board.summary(cut_book)["hand_boxes"][0]["box"] == [400, 500, 1400, 2000]
+    out = board.save(cut_book, {"action": "recut", "plate": "mirror", "source": "big",
+                                "box": None, "rotate": "cw"})
+    assert out["status"] == "ok"
+    assert board.build(cut_book)["plates"][0]["cells"][0]["box_from"] == "auto"
+
+    (sc.cache_dir(cut_book, "small") / "full" / "leaf0005.jpg").unlink()
+    out = board.save(cut_book, {"action": "recut", "plate": "mirror", "source": "small",
+                                "box": [10, 10, 500, 500]})
+    assert out["status"] == "error" and "not downloaded" in out["error"]
+    assert sc.load_state(cut_book)["plates"]["mirror"]["sources"]["small"]["box"] is None
+
+
+@pytest.mark.parametrize("body", [
+    None, {"action": "nope", "source": "big"}, {"action": "pick", "plate": "../x", "source": "big"},
+    {"action": "drop", "source": "big", "dropped": "yes"},
+    {"action": "recut", "plate": "mirror", "source": "big", "box": [5, 5, 1, 1]},
+    {"action": "recut", "plate": "mirror", "source": "big", "rotate": "sideways"},
+])
+def test_a_bad_action_is_refused_and_changes_nothing(cut_book, body):
+    from src.image_pass.scans import board
+
+    before = sc.state_path(cut_book).read_text(encoding="utf-8")
+    assert board.save(cut_book, body)["status"] == "error"
+    assert sc.state_path(cut_book).read_text(encoding="utf-8") == before
+
+
+def test_the_workspace_routes_serve_urls_pictures_and_actions(cut_book, monkeypatch):
+    import web_ui.app as webapp
+
+    monkeypatch.setattr(webapp, "_resolve_project_dir", lambda pid: cut_book.parent / pid)
+    webapp.app.config["TESTING"] = True
+    with webapp.app.test_client() as client:
+        r = client.get("/api/project/pollyanna/image-pass/scans")
+        assert r.status_code == 200
+        text = r.get_data(as_text=True)
+        assert '"rel"' not in text and str(cut_book).replace("\\", "\\\\") not in text
+        cell = r.get_json()["plates"][0]["cells"][0]
+        assert cell["cut"]["url"].startswith("/projects/pollyanna/image-pass/scans/cuts/mirror/")
+        assert client.get(cell["cut"]["url"]).status_code == 200
+        assert client.get(r.get_json()["figures"][0]["picture_url"]).status_code == 200
+        base = "/projects/pollyanna/image-pass/scans/"
+        assert client.get(base + "scans.json").status_code == 404
+        assert client.get(base + "../../../figures.json").status_code == 404
+
+        r = client.post("/api/project/pollyanna/image-pass/scans",
+                        json={"action": "pick", "plate": "mirror", "source": "small"})
+        assert r.status_code == 200 and r.get_json()["plates"][0]["pick"] == "small"
+        r = client.post("/api/project/pollyanna/image-pass/scans", json={"action": "nope"})
+        assert r.status_code == 400
+
+        main = client.get("/api/project/pollyanna/image-pass").get_json()
+        assert main["scans"]["active"] and main["counts"]["tracks"]["new"]["images"] >= 1
+
+        r = client.get("/figures/pollyanna")
+        assert r.status_code == 302
+        assert r.headers["Location"].endswith("/image-pass/pollyanna#type=new&ws=scans")
+
+
+def test_a_plate_the_book_has_becomes_a_candidate_that_apply_lands(cut_book):
+    from src.image_pass import apply as ip_apply
+    from src.image_pass import board as ip_board
+    from src.image_pass import images_dir, originals_dir
+
+    # The book has its own poor copy of the plate: small and muddy.
+    (images_dir(cut_book)).mkdir(exist_ok=True)
+    with Image.open(sc.cut_path(cut_book, "mirror", "big")) as cut_image:
+        cut_image.convert("RGB").resize((200, round(200 * cut_image.height / cut_image.width))) \
+            .save(images_dir(cut_book) / "old_mirror.jpg", quality=40)
+    with open(cut_book / "source.txt", "a", encoding="utf-8") as fh:
+        fh.write("\n[IMAGE:images/old_mirror.jpg:The mirror]\n")
+
+    assert pipeline.match(cut_book)["plates"][0]["replaces"] == "old_mirror.jpg"
+    planned = pipeline.candidates(cut_book, dry_run=True)
+    assert planned["jobs_to_prepare"] == ["old_mirror.jpg"]
+    out = pipeline.candidates(cut_book)
+    assert out["status"] == "ok", out
+    assert out["made"][0]["candidate"] == pipeline.FIRST_SCAN_CANDIDATE
+    assert out["made"][0]["size"][0] <= sc.DEFAULT_MAX_WIDTH
+
+    row = next(i for i in ip_board.build(cut_book)["images"] if i["image"] == "old_mirror.jpg")
+    assert row["stage"] == "review"
+    cand = row["candidates"][0]
+    assert cand["candidate"] == 9 and cand["scan"]["source"] == "big" and cand["model"] is None
+    # Made again (after a recut, say): same number, not a new one.
+    assert pipeline.candidates(cut_book)["made"][0]["candidate"] == 9
+
+    done = ip_apply.apply(cut_book, [{"image": "old_mirror.jpg", "candidate": 9}])
+    assert done["status"] == "ok" and done["applied"], done
+    assert (originals_dir(cut_book) / "old_mirror.jpg").is_file()
+    with Image.open(images_dir(cut_book) / "old_mirror.jpg") as landed:
+        assert landed.width > 200
+
+
+# ── Wikimedia Commons ──────────────────────────────────────────────────────
+
+
+def _commons_info(licence, short, mime="image/jpeg", size=1000, copyrighted=None, artist="A. Artist"):
+    meta = {"License": {"value": licence}, "LicenseShortName": {"value": short},
+            "Artist": {"value": f'<a href="x">{artist}</a>'}}
+    if copyrighted is not None:
+        meta["Copyrighted"] = {"value": copyrighted}
+    return {"mime": mime, "size": size, "width": 1200, "height": 1600, "extmetadata": meta}
+
+
+def test_a_commons_file_is_offered_only_under_a_free_licence():
+    from src.image_pass.scans.sources import commons
+
+    assert commons.licence_of(_commons_info("pd", "Public domain"))[0]
+    assert commons.licence_of(_commons_info("cc0", "CC0"))[2] is None
+    ok, why, credit = commons.licence_of(_commons_info("cc-by-sa-4.0", "CC BY-SA 4.0"))
+    assert ok and credit == "A. Artist, CC BY-SA 4.0, via Wikimedia Commons"
+    assert not commons.licence_of(_commons_info("", "Fair use"))[0]
+    assert not commons.licence_of(_commons_info("cc-by-nc-4.0", "CC BY-NC 4.0"))[0]
+    # No licence of its own: the year decides, as for a scan.
+    flickr = _commons_info("", "No restriction")
+    assert commons.licence_of(flickr, "File:Christian herald (1913) (14763743734).jpg")[0]
+    assert not commons.licence_of(flickr, "File:Christian herald (1950).jpg")[0]
+
+
+class FakeCommons:
+    """A search that returns a plate, a TIFF of it, a whole-book PDF and a
+    non-free file, after one 'too busy' answer."""
+
+    def __init__(self):
+        self.calls: list[str] = []
+        self.busy = 1
+
+    def __call__(self, url: str) -> bytes:
+        self.calls.append(url)
+        if "generator=search" in url:
+            if self.busy:
+                self.busy -= 1
+                return json.dumps({"error": {"code": "cirrussearch-too-busy-error"}}).encode()
+            pages = [
+                {"title": "File:Mirror plate.jpg", "index": 1, "imageinfo": [{
+                    **_commons_info("pd", "Public domain", copyrighted="False"),
+                    "url": "https://upload.example/mirror.jpg", "thumburl": "https://thumb.example/mirror.jpg",
+                    "descriptionurl": "https://commons.example/wiki/File:Mirror_plate.jpg"}]},
+                {"title": "File:Mirror plate.tif", "index": 2, "imageinfo": [{
+                    **_commons_info("cc-by-4.0", "CC BY 4.0", mime="image/tiff"),
+                    "url": "https://upload.example/mirror.tif", "thumburl": "https://thumb.example/t.jpg",
+                    "descriptionurl": "https://commons.example/wiki/File:Mirror_plate.tif"}]},
+                {"title": "File:Pollyanna (IA x).pdf", "index": 3, "imageinfo": [{
+                    **_commons_info("pd", "Public domain", mime="application/pdf")}]},
+                {"title": "File:Poster.jpg", "index": 4, "imageinfo": [{
+                    **_commons_info("", "Fair use"), "url": "https://upload.example/p.jpg"}]},
+            ]
+            return json.dumps({"query": {"pages": pages}}).encode()
+        if "titles=" in url:
+            return json.dumps({"query": {"pages": [{"title": "File:Mirror plate.tif", "imageinfo": [
+                {"thumburl": "https://thumb.example/mirror-3000.jpg"}]}]}}).encode()
+        scale = 0.15 if "thumb.example/mirror.jpg" in url or "t.jpg" in url else 0.6
+        return jpeg(_plain_plate(scale))
+
+
+def _plain_plate(scale):
+    """A picture with no page around it, as Commons files usually are."""
+    w, h = int(1200 * scale), int(1600 * scale)
+    return Image.fromarray(_picture(w, h)).convert("RGB")
+
+
+def test_commons_pictures_are_found_cut_whole_and_credited(book, monkeypatch):
+    from src.image_pass.scans.sources import commons
+
+    monkeypatch.setattr(commons.time, "sleep", lambda s: None)
+    fake = FakeCommons()
+    out = pipeline.search(book, commons_query="Pollyanna Mulford", fetch=fake)
+    assert out["status"] == "ok" and out["usable"] == ["commons-pollyanna-mulford"], out
+    source = sc.load_state(book)["sources"]["commons-pollyanna-mulford"]
+    assert [f["title"] for f in source["files"]] == ["File:Mirror plate.jpg", "File:Mirror plate.tif"]
+    assert source["files"][1]["url"] == "https://thumb.example/mirror-3000.jpg"
+    assert {r["why"].split(" (")[0] for r in source["rejected"]} == {
+        "not a single picture", "not a free licence for a sold book: Fair use"}
+
+    out = pipeline.leaves(book, fetch=fake)
+    assert out["sources"][0]["on_sheets"] == 2 and not out["sources"][0]["dropped"]
+    pipeline.triage(book, [{"source": "commons-pollyanna-mulford", "leaf": 2, "plate": "mirror",
+                            "caption": CAPTION}])
+    out = pipeline.cut(book, fetch=fake)
+    assert out["status"] == "ok" and not out["errors"], out
+    entry = sc.load_state(book)["plates"]["mirror"]["sources"]["commons-pollyanna-mulford"]
+    assert entry["cut"]["box_from"] == "whole"
+    assert entry["cut"]["full_size"] == entry["cut"]["page_size"]  # nothing trimmed
+
+    assert pipeline.to_figures(book)["status"] == "ok"
+    prov = figures.load_plan(book)["figures"][0]["provenance"]
+    assert prov["kind"] == "commons" and prov["url"].endswith("Mirror_plate.tif")
+    assert prov["attribution"] == "A. Artist, CC BY 4.0, via Wikimedia Commons"
