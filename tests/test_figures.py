@@ -320,6 +320,50 @@ def test_the_facing_page_text_places_a_figure_after_its_last_paragraph():
     assert place["anchor_en"].startswith("They drove home")
 
 
+GIANT = _book(
+    ("chapter_01", "I.\n\nBuffy-Bob and Tricksey-Wee lived at the edge of a forest.\n\n"
+                   "The giant caught up the broom and set it down again. At length the giant said\u2060\u2014\n\n"
+                   "\u201cI don\u2019t feel quite comfortable about that heart of mine.\u201d\n\n"
+                   "All this time Buffy-Bob and Tricksey-Wee were listening with long ears."),
+    ("chapter_04", "IV.\n\nAbout six of the wisest spiders came back, looking down on the "
+                   "children; it was rather horrible.\n\nThey were sent on their way."),
+)
+
+
+def test_a_caption_matching_only_on_names_places_nothing():
+    """Buffy-Bob and Tricksey-Wee share 60% of the caption's runs with the
+    chapter I paragraph, but only by their names and an "and"."""
+    assert figures.place_by_caption(GIANT, ["Buffy-Bob and Tricksey-Wee receive visitors"]) == {}
+
+
+def test_a_caption_that_is_only_names_is_not_placed_by_its_phrase():
+    assert figures.place_by_caption(GIANT, ["Buffy-Bob and Tricksey-Wee"]) == {}
+
+
+def test_a_shared_word_that_is_not_a_name_still_places():
+    place = figures.place_by_caption(GIANT, ["Buffy-Bob and Tricksey-Wee were listening"])
+    assert place["chapter_id"] == "chapter_01" and place["anchor_en"].startswith("All this time")
+
+
+def test_a_place_after_a_lead_in_moves_past_what_it_introduces():
+    place = {"chapter_id": "chapter_01", "chunk_id": "chapter_01_chunk_000",
+             "anchor_en": figures._anchor_of("The giant caught up the broom"), "how": "facing_page"}
+    moved = figures.past_lead_in(GIANT, place)
+    assert moved["anchor_en"].startswith('"I don\'t feel')
+    assert moved["moved_from"] == place["anchor_en"] and moved["how"] == "facing_page"
+
+
+def test_a_place_after_an_ordinary_paragraph_stays():
+    place = figures.place_by_caption(GIANT, ["Buffy-Bob and Tricksey-Wee were listening"])
+    assert figures.past_lead_in(GIANT, place) == place
+
+
+def test_the_facing_page_place_does_not_split_a_lead_in(tmp_path):
+    facing = ("The giant caught up the broom and set it down again. At length the giant said")
+    place = figures.suggest_place(tmp_path, ["Giant Thunderthump"], GIANT, facing_text=facing)
+    assert place["how"] == "facing_page" and place["anchor_en"].startswith('"I don\'t feel')
+
+
 def test_suggest_place_falls_back_to_the_subject(project):
     place = figures.suggest_place(project, ["JENNY WREN. This is the saucy little House Wren."])
     assert place["how"] == "subject" and place["chapter_id"] == C2

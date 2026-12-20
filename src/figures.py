@@ -209,26 +209,67 @@ def _shingles(words: list[str], n: int) -> set[tuple[str, ...]]:
     return {tuple(words[i:i + n]) for i in range(len(words) - n + 1)}
 
 
+# Words too common to say a paragraph is the one a caption quotes.
+_SMALL_WORDS = frozenset("""
+a an and are as at be but by for from had has have he her him his i in is it its
+me my no not of on or our she so that the their them they this to up was we were
+what who will with you your
+""".split())
+
+
+def _names(book: list) -> set[str]:
+    """Words the book's English never writes in lower case: its proper names
+    (``buffy``, ``tricksey``), folded and lower-cased like :func:`_words`."""
+    seen_lower, seen = set(), set()
+    for _, chunks in book:
+        for _, text in chunks:
+            for w in re.findall(r"[A-Za-z][A-Za-z']*", _fold(text)):
+                w = w.strip("'")
+                if not w:
+                    continue
+                seen.add(w.lower())
+                if w[0].islower():
+                    seen_lower.add(w.lower())
+    return seen - seen_lower
+
+
+def _telling(words, names: set[str]) -> bool:
+    """Whether *words* hold one that is neither a name nor a small word: two
+    characters' names and an "and" are in many paragraphs, not only this one."""
+    return any(w not in names and w not in _SMALL_WORDS for w in words)
+
+
 def place_by_caption(book: list, captions_en: list[str], taken: Optional[set] = None) -> dict:
     """After the paragraph that holds a caption's words: most period captions
     quote the text ("Are you Miss—Pollyanna?" she faltered). The whole phrase
     first; failing that, the paragraph holding most of its three-word runs (at
-    least 60%), if one stands out."""
+    least 60%), if one stands out.
+
+    The words shared must include one that is neither a proper name nor a
+    small word. "Buffy-Bob and Tricksey-Wee receive visitors" shares 60% of its
+    runs with "Buffy-Bob and Tricksey-Wee were listening", but only the names:
+    that is not the scene, and the next reading (the facing page) is better."""
     paras = list(_paragraphs(book, taken))
     words_of = [(p, _words(p[3])) for p in paras]
+    names = _names(book)
     for cap in captions_en:
         words = _words(cap)
         if len(words) < 3:
             continue
         phrase = " " + " ".join(words) + " "
-        hits = [p for p, w in words_of if phrase in " " + " ".join(w) + " "]
-        if hits:
-            return _place(*hits[0], how="caption", ambiguous=len(hits) > 1)
+        if _telling(words, names):
+            hits = [p for p, w in words_of if phrase in " " + " ".join(w) + " "]
+            if hits:
+                return _place(*hits[0], how="caption", ambiguous=len(hits) > 1)
         grams = _shingles(words, 3)
         if len(grams) < 3:
             continue
-        scored = sorted(((len(grams & _shingles(w, 3)) / len(grams), p) for p, w in words_of),
-                        key=lambda t: -t[0])
+        scored = []
+        for p, w in words_of:
+            shared = grams & _shingles(w, 3)
+            if _telling((x for g in shared for x in g), names):
+                scored.append((len(shared) / len(grams), p))
+        scored.sort(key=lambda t: -t[0])
         if scored and scored[0][0] >= 0.6 and (len(scored) == 1 or scored[1][0] < scored[0][0]):
             return _place(*scored[0][1], how="caption", score=round(scored[0][0], 2))
     return {}
@@ -264,11 +305,46 @@ def suggest_place(project_dir: Path, captions_en: list[str],
     the caption's own words in the text (:func:`place_by_caption`), the text of
     the page the plate faced in the scan (:func:`place_by_facing_text`), and
     the subject a bird-book caption names (:func:`place_by_subject`). The
-    result says which in ``how``."""
+    result says which in ``how``. A place after a lead-in ("the giant said⁠—")
+    moves down past what it introduces (:func:`past_lead_in`)."""
     book = book if book is not None else chapters_en(project_dir)
-    return (place_by_caption(book, captions_en, taken)
-            or place_by_facing_text(book, facing_text, taken)
-            or place_by_subject(project_dir, captions_en, book, taken))
+    place = (place_by_caption(book, captions_en, taken)
+             or place_by_facing_text(book, facing_text, taken)
+             or place_by_subject(project_dir, captions_en, book, taken))
+    return past_lead_in(book, place, taken)
+
+
+# A paragraph that hands over to the next one: "At length the giant said⁠—",
+# "muttered the following words:—", "as follows:".
+_LEAD_IN_RE = re.compile(r"[:\u2014\u2013]\s*$")
+
+
+def _is_lead_in(block: str) -> bool:
+    return bool(_LEAD_IN_RE.search(block.replace("\u2060", "").rstrip()))
+
+
+def past_lead_in(book: list, place: dict, taken: Optional[set] = None) -> dict:
+    """A place right after a paragraph that introduces the next one (it ends in
+    a colon or a dash) splits the lead-in from the speech or verse it opens, so
+    the figure moves down to after the paragraph that follows, in the same
+    chapter, as many times as that one is a lead-in too. ``moved_from`` keeps
+    the place it was found at."""
+    if not place or not place.get("anchor_en"):
+        return place
+    paras = [p for p in _paragraphs(book, taken) if p[1] == place["chapter_id"]]
+    anchor = _fold(place["anchor_en"])
+    at = next((i for i, p in enumerate(paras)
+               if p[2] == place.get("chunk_id") and _fold(p[3]).startswith(anchor)), None)
+    if at is None or not _is_lead_in(paras[at][3]):
+        return place
+    i = at
+    while i + 1 < len(paras) and _is_lead_in(paras[i][3]):
+        i += 1
+    if i == at:
+        return place
+    ci, chapter, chunk_id, blk = paras[i]
+    return {**place, "chunk_id": chunk_id, "anchor_en": _anchor_of(blk),
+            "moved_from": place["anchor_en"]}
 
 
 def place_by_subject(project_dir: Path, captions_en: list[str],

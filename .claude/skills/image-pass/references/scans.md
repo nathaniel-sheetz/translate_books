@@ -250,8 +250,23 @@ CC BY plate's `attribution` must be printed there.
   number (`numbered_as` on its row), and the facing-page lookup takes the nearby
   leaf that does show the number.
 - **The facing-page place can split a lead-in from what it introduces** ("muttered
-  the following words:—" before a verse). Read `en_context` in the `figures apply
-  --dry-run` and move such a figure a paragraph down.
+  the following words:—" before a verse). A place after a paragraph ending in a
+  colon or a dash now moves down past it by itself (`past_lead_in`); still read
+  `en_context` in the `figures apply --dry-run`.
+
+**The Giant's Heart, 2026-12** (2 Hughes plates, 1867; 1 Brooke plate, 1890):
+
+- **A caption that is mostly names matched the wrong scene.** "Buffy-Bob and
+  Tricksey-Wee receive visitors" shared 60% of its runs with a chapter I sentence,
+  by the two names alone. A caption now places only on shared words that include
+  one that is not a name (a word the book never writes in lower case) nor a small
+  word. With no facing page, such a plate comes back `unplaced`: place it by hand.
+- **A Brooke vignette has no frame line.** The found box took only the spiders;
+  it needed a hand `box`, and the first one took in the printed caption. Read the
+  preview after a hand box too.
+- The 1890 page map was right for this plate (leaf 123 unnumbered), so the
+  numbered-plate fix was not exercised here; a full sheet of the story's leaves
+  found nothing `leaves` had missed.
 
 ## Files
 
