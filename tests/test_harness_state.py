@@ -68,6 +68,26 @@ def test_explicit_path_passthrough(repo, tmp_path):
     assert state.resolve_project_dir(str(explicit)) == Path(str(explicit))
 
 
+def test_group_relative_path_is_found_under_projects(repo, tmp_path, monkeypatch):
+    """``.macdonald/the-light-princess`` names the same book image_pass reads,
+    from any working directory."""
+    nested = _make_project(repo / "projects" / ".macdonald", "the-light-princess")
+    elsewhere = tmp_path / "cwd"
+    elsewhere.mkdir()
+    monkeypatch.chdir(elsewhere)
+    assert state.resolve_project_dir(".macdonald/the-light-princess") == nested
+
+
+def test_group_relative_path_fallback_is_not_taken_by_setup(repo, tmp_path, monkeypatch):
+    """A setup aimed at a new relative path must not land on an existing book."""
+    _make_project(repo / "projects" / ".macdonald", "the-light-princess")
+    elsewhere = tmp_path / "cwd"
+    elsewhere.mkdir()
+    monkeypatch.chdir(elsewhere)
+    resolved = state.resolve_project_dir(".macdonald/the-light-princess", must_exist=False)
+    assert resolved == Path(".macdonald/the-light-princess")
+
+
 def test_resolve_nested_via_source_txt(repo):
     """A project identified by source.txt (not chunks/) is found in nested search."""
     d = repo / "projects" / "by-genre" / "source-only-book"

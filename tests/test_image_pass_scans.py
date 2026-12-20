@@ -215,6 +215,38 @@ def test_candidate_leaves_are_the_unnumbered_ones_from_near_page_one():
     assert plate["after"] == "2" and plate["words"] == 0
 
 
+def _run_with_a_numbered_plate():
+    """dealingswithfair00macd: the page map numbers straight through a plate and
+    its blank back (leaves 7 and 8 called pp. 7 and 8); the real p. 7 is leaf 9."""
+    numbers = [{"leaf": n, "number": str(n)} for n in range(1, 13)]
+    text = "\n".join(["word"] * 60)
+    pages = [f"HEAD\n{n}\n{text}" for n in range(0, 13)]  # one per image, from 0
+    pages[7] = "THE LORD CHAMBERLAIN MAKES A SUGGESTION\n"
+    pages[8] = "I\n"
+    for leaf in range(9, 13):
+        pages[leaf] = f"HEAD\n{leaf - 2}\n{text}"
+    return numbers, pages
+
+
+def test_a_plate_the_page_map_numbered_is_still_a_candidate():
+    numbers, pages = _run_with_a_numbered_plate()
+    missed = ia.misnumbered_leaves(numbers, pages)
+    assert missed == {7, 8}  # the plate and its blank back; text pages stay numbered
+    rows = ia.candidate_leaves(numbers, ia.words_by_leaf(numbers, pages), missed)
+    plate = next(r for r in rows if r["leaf"] == 7)
+    assert plate["numbered_as"] == "7" and plate["after"] == "6" and plate["words"] == 6
+    assert next(r for r in rows if r["leaf"] == 8)["after"] == "6"
+    assert [r["leaf"] for r in rows] == [7, 8]
+    # without the OCR nothing is second-guessed
+    assert ia.misnumbered_leaves(numbers, []) == set()
+
+
+def test_the_facing_page_is_the_leaf_that_shows_its_number():
+    numbers, pages = _run_with_a_numbered_plate()
+    assert ia.facing_text(numbers, pages, "7").startswith("HEAD\n7\n")
+    assert ia.facing_text(numbers, pages, "6").startswith("HEAD\n6\n")
+
+
 def test_the_ocr_is_lined_up_by_the_printed_numbers():
     numbers = [{"leaf": n, "number": str(n - 2) if n > 2 else ""} for n in range(1, 12)]
     # one OCR page per image, from image 0: page n is at index leaf

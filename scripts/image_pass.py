@@ -108,18 +108,27 @@ def _die(message: str) -> None:
     )
 
 
+def _find_project(arg: str) -> Path | None:
+    """The project directory ``arg`` names, the way every harness command reads
+    it (a path, ``projects/<id>``, a bare id inside a grouping folder, or
+    ``<group>/<id>``), resolved; None when there is none."""
+    from src.harness.state import resolve_project_dir
+
+    try:
+        found = resolve_project_dir(arg)
+    except FileNotFoundError:
+        return None
+    return found.resolve() if found.is_dir() else None
+
+
 def _resolve_project(arg: str) -> Path:
     """Accept a project id or a path; exit with JSON on failure."""
     # Resolved, because `prepare` writes these paths into the manifest and a
     # later command run from another cwd must read the same files.
-    candidate = Path(arg)
-    if candidate.is_dir():
-        return candidate.resolve()
-    resolved = _REPO_ROOT / "projects" / arg
-    if resolved.is_dir():
-        return resolved.resolve()
-    _die(f"project not found: {arg!r} (looked for a directory and projects/{arg})")
-    raise AssertionError("unreachable")  # pragma: no cover
+    found = _find_project(arg)
+    if found is None:
+        _die(f"project not found: {arg!r} (looked for a directory and projects/{arg})")
+    return found
 
 
 def _set_output_dir(args: argparse.Namespace) -> None:
@@ -129,9 +138,8 @@ def _set_output_dir(args: argparse.Namespace) -> None:
     project = getattr(args, "project", None)
     if not project:
         return
-    candidate = Path(project)
-    found = candidate if candidate.is_dir() else _REPO_ROOT / "projects" / project
-    if found.is_dir():
+    found = _find_project(project)
+    if found is not None:
         _OUTPUT_DIR = found / ".harness" / "images"
 
 

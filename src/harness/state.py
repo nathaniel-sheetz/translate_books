@@ -357,14 +357,24 @@ def resolve_project_dir(project: str, *, must_exist: bool = True) -> Path:
     """Accept either a project id (a folder under ``projects/``) or a path.
 
     A bare id (a single path component that is not an existing file) resolves to
-    ``projects/<id>``; anything absolute or with a separator is treated as a direct
-    path. ``must_exist=False`` (used by ``setup``) allows a not-yet-created target.
+    ``projects/<id>``, or to the one project of that name in a grouping subfolder
+    (``projects/.macdonald/<id>``). Anything absolute or with a separator is
+    treated as a direct path; a relative one that does not exist from the working
+    directory is also tried under ``projects/``, so ``.macdonald/<id>`` names the
+    same book from anywhere. ``must_exist=False`` (used by ``setup``) allows a
+    not-yet-created target, and never takes the ``projects/`` fallback: a setup
+    aimed at a new path must not land on an existing book.
     """
     p = Path(project)
     if p.is_absolute() or len(p.parts) > 1 or p.exists():
-        if must_exist and not p.exists():
-            raise FileNotFoundError(f"project path not found: {project!r}")
-        return p
+        if p.exists() or not must_exist:
+            return p
+        under = REPO_ROOT / "projects" / p
+        if not p.is_absolute() and under.is_dir():
+            return under
+        raise FileNotFoundError(
+            f"project path not found: {project!r} (looked for a path and projects/{project})"
+        )
     candidate = REPO_ROOT / "projects" / project
     if candidate.exists():
         return candidate

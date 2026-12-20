@@ -154,26 +154,59 @@ def leaf_url(ident: str, zip_file: str, leaf: int, reduce: int = 0) -> str:
             f"{urllib.parse.quote(member, safe='')}?ext=jpg&reduce={int(reduce)}")
 
 
+CAPTION_WORDS = 40  # at most this many OCR words: a page that may hold only a caption
+NEAR_LEAVES = 4  # how far the page map can be off where it counted plates as pages
+
+
 def candidate_leaves(numbers: list[dict[str, Any]],
-                     words: Optional[dict[int, int]] = None) -> list[dict[str, Any]]:
+                     words: Optional[dict[int, int]] = None,
+                     misnumbered: Optional[set[int]] = None) -> list[dict[str, Any]]:
     """Leaves that could carry a plate: those with no printed number, from the
     first numbered page's neighbourhood on (a frontispiece faces the title
     page, so a few leaves before page 1 are kept), each with the page it
-    follows. The covers and the endpapers before them are left out."""
-    numbered = [i for i, row in enumerate(numbers) if row["number"]]
+    follows. The covers and the endpapers before them are left out.
+
+    A leaf in ``misnumbered`` (:func:`misnumbered_leaves`) is taken as
+    unnumbered: its row carries ``numbered_as``, and its number is not the page
+    the leaves after it follow."""
+    misnumbered = misnumbered or set()
+    numbered = [i for i, row in enumerate(numbers)
+                if row["number"] and row["leaf"] not in misnumbered]
     if not numbered:
         return [{"leaf": row["leaf"], "after": None, "words": (words or {}).get(row["leaf"])}
                 for row in numbers]
     start = max(0, numbered[0] - 12)
     out, previous = [], None
     for i, row in enumerate(numbers):
-        if row["number"]:
+        if row["number"] and row["leaf"] not in misnumbered:
             previous = row["number"]
             continue
         if i < start:
             continue
-        out.append({"leaf": row["leaf"], "after": previous,
-                    "words": (words or {}).get(row["leaf"])})
+        found = {"leaf": row["leaf"], "after": previous,
+                 "words": (words or {}).get(row["leaf"])}
+        if row["number"]:
+            found["numbered_as"] = row["number"]
+        out.append(found)
+    return out
+
+
+def misnumbered_leaves(numbers: list[dict[str, Any]], pages: list[str]) -> set[int]:
+    """Numbered leaves that are probably plates. The Archive's page map can
+    number a run of leaves straight through, a plate and its blank back
+    included (dealingswithfair00macd: the plate after p. 88 numbered 89, the
+    real p. 89 two leaves on), and :func:`candidate_leaves` would then never
+    offer the plate. Such a leaf's OCR is no longer than a caption and does not
+    show the number the map gave it. Empty where the OCR cannot be lined up."""
+    index = page_index(numbers, pages)
+    out = set()
+    for row in numbers:
+        i = index.get(row["leaf"])
+        if not row["number"] or i is None:
+            continue
+        text = pages[i]
+        if len(text.split()) <= CAPTION_WORDS and not _shows_number(text, row["number"]):
+            out.add(row["leaf"])
     return out
 
 
@@ -217,9 +250,23 @@ def words_by_leaf(numbers: list[dict[str, Any]], pages: list[str]) -> dict[int, 
 
 
 def facing_text(numbers: list[dict[str, Any]], pages: list[str], page: str) -> Optional[str]:
-    """The OCR text of the printed page numbered ``page``, or None."""
+    """The OCR text of the printed page numbered ``page``, or None.
+
+    Where the page map counted a plate as a page, the leaf it calls ``page``
+    is not that page: then the nearest leaf whose OCR shows the number in a
+    head or foot line is taken instead (the map's own leaf when none does)."""
+    page = str(page)
     index = page_index(numbers, pages)
-    for row in numbers:
-        if row["number"] == str(page) and row["leaf"] in index:
-            return pages[index[row["leaf"]]]
+    for pos, row in enumerate(numbers):
+        if row["number"] != page or row["leaf"] not in index:
+            continue
+        text = pages[index[row["leaf"]]]
+        if _shows_number(text, page):
+            return text
+        near = range(max(0, pos - NEAR_LEAVES), min(len(numbers), pos + NEAR_LEAVES + 1))
+        for k in sorted(near, key=lambda k: abs(k - pos)):
+            leaf = numbers[k]["leaf"]
+            if leaf in index and _shows_number(pages[index[leaf]], page):
+                return pages[index[leaf]]
+        return text
     return None

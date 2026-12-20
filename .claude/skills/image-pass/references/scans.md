@@ -238,6 +238,21 @@ CC BY plate's `attribution` must be printed there.
 - All eight placed by caption, on the same paragraphs chosen by hand. Seven of the
   eight automatic cuts matched the hand-checked ones to the pixel.
 
+**The Light Princess, 2026-12** (5 Arthur Hughes plates from the 1867 Strahan
+*Dealings with the Fairies*, 1 L. Leslie Brooke plate from the 1890 Routledge one):
+
+- **Search the collection the story first appeared in**, not only its own title: the
+  original pictures were in *Dealings with the Fairies*, and the 1891 and 1893
+  *Light Princess* scans had none.
+- **The page map can number a plate.** The 1890 scan's map counted the Brooke plate
+  and its blank back as pp. 89-90, so it was not an unnumbered leaf. `leaves` now
+  also offers a numbered leaf whose OCR is caption-short and does not show its own
+  number (`numbered_as` on its row), and the facing-page lookup takes the nearby
+  leaf that does show the number.
+- **The facing-page place can split a lead-in from what it introduces** ("muttered
+  the following words:—" before a verse). Read `en_context` in the `figures apply
+  --dry-run` and move such a figure a paragraph down.
+
 ## Files
 
 `.harness/images/scans/`: `scans.json` (sources, plates, picks: the state),

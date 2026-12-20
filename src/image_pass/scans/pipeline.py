@@ -256,7 +256,7 @@ def _ia_leaves(project_dir: Path, source: dict[str, Any], fetch: sc.Fetch) -> di
     listed = caps.parse(pages)
     if listed:
         source["list"] = listed
-    rows = ia.candidate_leaves(numbers, words)
+    rows = ia.candidate_leaves(numbers, words, ia.misnumbered_leaves(numbers, pages))
     failed = _download([(ia.leaf_url(sid, info["zip"], r["leaf"], THUMB_REDUCE),
                          _leaf_file(project_dir, sid, r["leaf"], "small")) for r in rows], fetch)
     return {"rows": rows, "failed": failed, "list": listed}
