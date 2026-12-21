@@ -17,10 +17,14 @@
     "batch_size": "ask"
   },
   "review": {
-    "_about": "The judge sweep and book-review synthesis. 'ask' = the CLI and model are confirmed at the consent gate.",
+    "_about": "The judge sweep and book-review synthesis; triage_* is the coded-checker triage the review runs first (ask = its calibrated pair); vote_* is the findings vote behind the apply/abstain/dismiss board (ask = Claude Opus). 'ask' = the CLI and model are confirmed at the consent gate.",
     "headless_cli": "ask",
     "worker_model": "ask",
-    "concurrency": "ask"
+    "concurrency": "ask",
+    "triage_headless_cli": "ask",
+    "triage_worker_model": "ask",
+    "vote_headless_cli": "ask",
+    "vote_worker_model": "ask"
   },
   "flow": {
     "address_map": "ask",
@@ -31,6 +35,7 @@
     "book_review_after_sample": "ask",
     "book_review_after_full": "ask",
     "synthesis": "ask",
+    "findings_vote": "ask",
     "footnotes_translate": "ask",
     "epub_after_final_review": "ask"
   },

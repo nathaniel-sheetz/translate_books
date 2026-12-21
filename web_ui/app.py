@@ -3132,6 +3132,82 @@ def book_review_approve(project_id):
 
 
 # ---------------------------------------------------------------------------
+# Findings board (/book-review/<id>/findings): every open finding with the
+# findings vote's apply / abstain / dismiss pre-selected. State, picks and
+# approval belong to src.book_review.findings_board; nothing here edits the
+# book. Applying stays with `book_review.py findings-apply --yes`.
+# ---------------------------------------------------------------------------
+
+@app.route("/book-review/<project_id>/findings")
+def findings_board_page(project_id):
+    """One book's findings: confirm or overrule the vote, read the diffs, approve."""
+    if not _safe_id(project_id):
+        return "Bad request", 400
+    if not _resolve_project_dir(project_id).exists():
+        return "Project not found", 404
+    return render_template(
+        "findings_board.html",
+        t=_reader_strings(),
+        lang=_get_ui_lang(),
+        project_id=project_id,
+        project_title=_project_title(project_id),
+    )
+
+
+@app.route("/api/project/<project_id>/book-review/findings", methods=["GET"])
+def findings_board_state(project_id):
+    from src.book_review import findings_board as fboard
+
+    project_dir, error = _book_review_dir(project_id)
+    if error:
+        return error
+    return jsonify(fboard.build(project_dir))
+
+
+@app.route("/api/project/<project_id>/book-review/findings/choices", methods=["POST"])
+def findings_board_choices(project_id):
+    """Save picks (``{choices: {key: {state, wording}}}``) or put cards back on
+    the model's default (``{reset: [keys]}``); the reply is the rebuilt state."""
+    from src.book_review import findings_board as fboard
+
+    project_dir, error = _book_review_dir(project_id)
+    if error:
+        return error
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({"error": "Missing required fields"}), 400
+    moved: list = []
+    if isinstance(data.get("reset"), list):
+        fboard.reset(project_dir, [k for k in data["reset"] if isinstance(k, str)])
+    if isinstance(data.get("choices"), dict) and data["choices"]:
+        saved = fboard.save(project_dir, data["choices"])
+        if saved["status"] != "ok":
+            return jsonify({"error": "; ".join(saved["problems"]), "problems": saved["problems"]}), 400
+        moved = saved.get("moved") or []
+    state = fboard.build(project_dir)
+    state["moved"] = moved
+    return jsonify(state)
+
+
+@app.route("/api/project/<project_id>/book-review/findings/approve", methods=["POST"])
+def findings_board_approve(project_id):
+    """Approve the board as it stands, or withdraw it (``{withdraw: true}``)."""
+    from src.book_review import findings_board as fboard
+
+    project_dir, error = _book_review_dir(project_id)
+    if error:
+        return error
+    data = request.get_json(silent=True) or {}
+    if data.get("withdraw"):
+        fboard.unapprove(project_dir)
+    else:
+        done = fboard.approve(project_dir)
+        if done["status"] != "ok":
+            return jsonify({"error": "; ".join(done["problems"]), "problems": done["problems"]}), 400
+    return jsonify(fboard.build(project_dir))
+
+
+# ---------------------------------------------------------------------------
 # Figures (src.figures): pictures with captions added to a book after its text.
 # Their cards live in the image board's "Pictures from scans" workspace; these
 # routes are what the cards call. They edit only figures.json: the Spanish

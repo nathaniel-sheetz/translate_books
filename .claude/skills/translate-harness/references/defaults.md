@@ -67,6 +67,10 @@ writes the value.
 | `review.headless_cli` | ask, auto, claude, cursor, codex | config `review_headless_cli`: judges + synthesis run there. |
 | `review.worker_model` | ask, model id | config `review_worker_model` (Cursor ids verbatim from `cursor-agent models`). |
 | `review.concurrency` | ask, int | config `review_concurrency`: the judge sweep's width. |
+| `review.triage_headless_cli` | ask, auto, claude, cursor, codex | config `triage_headless_cli`: the coded-checker triage the book review runs first. `ask` keeps the calibrated pair (Cursor). |
+| `review.triage_worker_model` | ask, model id | config `triage_worker_model` (`cursor-grok-4.6-medium` is the calibrated one). |
+| `review.vote_headless_cli` | ask, auto, claude, cursor, codex | config `vote_headless_cli`: the findings vote behind the apply/abstain/dismiss board. `ask` = Claude. |
+| `review.vote_worker_model` | ask, model id | config `vote_worker_model`. `ask` = `claude-opus-5-5`, a different family from the judges on purpose. |
 | `flow.address_map` | ask, build_if_dialogue, skip | 0B-b: build without offering when there is dialogue, or `address-map skip`. |
 | `flow.address_register` | ask, accept_prefilled | 0B-c: draft against the prefilled register. |
 | `flow.style_questions` | ask, accept_recommended | G1 + G2: write the recommended answers and show them at G3. |
@@ -75,6 +79,7 @@ writes the value.
 | `flow.book_review_after_sample` | ask, auto, skip | After the sample: run the sweep without its consent stop, or skip (config `book_review_canary off`). |
 | `flow.book_review_after_full` | ask, auto, skip | The same after the whole book (config `book_review_after_translate off` on skip). |
 | `flow.synthesis` | ask, auto, skip | book-review step 5: run the synthesis without its consent stop, or stop after the coded report. |
+| `flow.findings_vote` | ask, auto, skip | book-review step 6: run the findings vote without its consent stop (inside `limits`), or skip it and hand over only the patterns page. |
 | `flow.footnotes_translate` | ask, auto | 4C: translate the notes without asking (headless/subagent only; API always asks). |
 | `flow.epub_after_final_review` | ask, auto | Build the EPUB once the final board is applied. |
 | `limits.max_auto_jobs` | int | An auto wave with more jobs stops and asks. |
@@ -88,8 +93,8 @@ writes the value.
 | 1 | Address map approval (0B-e) | the offer and the register question |
 | 2 | Style guide G3 + the table of auto-answers | G1, G2 |
 | 3 | Glossary + the sample plan (approval starts the sample) | the sample's usage gate |
-| 4 | Sample review board + held edits/redos + "translate the rest" | proceed, judge consent, synthesis consent, the rest's usage gate |
-| 5 | Final review board | judge consent, synthesis. Footnotes and the EPUB follow on their own. |
+| 4 | Sample review boards (patterns + findings) + held edits/redos + "translate the rest" | proceed, triage + judge consent, synthesis consent, findings-vote consent, the rest's usage gate |
+| 5 | Final review boards (patterns + findings) | triage + judge consent, synthesis, findings vote. Footnotes and the EPUB follow on their own. |
 
 Gates 1–5 can't be turned off (SKILL.md, **Gates and defaults**), so the shortest run is these six.
 

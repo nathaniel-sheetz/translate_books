@@ -95,6 +95,14 @@ SCHEMA: dict[str, dict[str, object]] = {
         "headless_cli": frozenset({ASK, *state.CLI_VALUES}),
         "worker_model": _TEXT_OR_ASK,
         "concurrency": _POS_INT_OR_ASK,
+        # The coded-checker triage pass the book review runs first. `ask` leaves
+        # it on the calibrated pair (src/triage/pass_.py DEFAULT_TRIAGE_*).
+        "triage_headless_cli": frozenset({ASK, *state.CLI_VALUES}),
+        "triage_worker_model": _TEXT_OR_ASK,
+        # The findings vote (src/book_review/vote.py). `ask` leaves it on
+        # vote.DEFAULT_VOTE_CLI / DEFAULT_VOTE_MODEL.
+        "vote_headless_cli": frozenset({ASK, *state.CLI_VALUES}),
+        "vote_worker_model": _TEXT_OR_ASK,
     },
     "flow": {
         # Build the address map without offering it when the book has dialogue.
@@ -109,6 +117,8 @@ SCHEMA: dict[str, dict[str, object]] = {
         "book_review_after_sample": frozenset({ASK, "auto", "skip"}),
         "book_review_after_full": frozenset({ASK, "auto", "skip"}),
         "synthesis": frozenset({ASK, "auto", "skip"}),
+        # book-review: the findings vote and its board (src/book_review/vote.py).
+        "findings_vote": frozenset({ASK, "auto", "skip"}),
         "footnotes_translate": frozenset({ASK, "auto"}),
         "epub_after_final_review": frozenset({ASK, "auto"}),
     },
@@ -144,6 +154,10 @@ _CONFIG_TARGETS: dict[tuple[str, str], str] = {
     ("review", "headless_cli"): "review_headless_cli",
     ("review", "worker_model"): "review_worker_model",
     ("review", "concurrency"): "review_concurrency",
+    ("review", "triage_headless_cli"): "triage_headless_cli",
+    ("review", "triage_worker_model"): "triage_worker_model",
+    ("review", "vote_headless_cli"): "vote_headless_cli",
+    ("review", "vote_worker_model"): "vote_worker_model",
 }
 
 

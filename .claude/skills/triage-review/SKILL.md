@@ -28,6 +28,13 @@ misfiring on Spanish dialogue punctuation.
 Full design: `docs/TRIAGE.md`. Read it before changing anything about the prompt,
 the floor, or what reaches a verdict.
 
+**The book review runs this pass first** (`book_review.py triage --estimate` /
+`--yes`, a thin wrapper over the same functions, with every rule below intact),
+so a book going through the translate harness is triaged without this skill being
+invoked. The findings it keeps go on the book review's findings board; the ones it
+suppresses stay off. Use this skill directly for a triage on its own, a scoped
+re-run, or the Claude backup.
+
 **Three rules this pass never breaks**, and you must not describe it as doing
 otherwise:
 

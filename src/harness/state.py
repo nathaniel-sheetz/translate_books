@@ -164,6 +164,10 @@ COMMAND_EFFORT_DEFAULTS: dict[str, str | None] = {
     # Judgment over evidence rather than detection, so high, not the medium the
     # detection waves above use. Unmeasured; re-measure and move the row.
     "book_review": "high",
+    # The book review's findings vote: one chapter's findings, each read in the
+    # aligned text for apply / abstain / dismiss and, often, a better wording.
+    # Judgment plus rewriting, so high. Unmeasured; re-measure and move the row.
+    "book_review_vote": "high",
     # The quotation pass's detection wave: one aligned chapter read for Bible
     # quotations, allusions and references. Detection, the same shape as
     # footnote_scan, and named medium for the same reason. Unmeasured; re-measure

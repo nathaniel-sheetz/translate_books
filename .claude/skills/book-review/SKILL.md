@@ -4,15 +4,19 @@ description: |
   Read a book's judge findings together and name what is systemic: glossary
   entries that never reached the translator, a style guide that contradicts the
   address map, rules the translator keeps missing, judges whose findings keep
-  being dismissed. Runs every judge over the chapters that owe it (one headless
-  wave plus editorial pass 2, subscription only), then coded detectors over every
-  finding, and reports each pattern with the evidence behind it. Nothing changes
-  in the book unless the user picks a fix. The translate harness routes here by
+  being dismissed. Runs the coded-checker triage first, then every judge over the
+  chapters that owe it (one headless wave plus editorial pass 2, subscription
+  only), then coded detectors over every finding, and reports each pattern with
+  the evidence behind it. Then a findings vote puts every open finding (kept,
+  retracted, filtered, triage-kept, plus what the vote saw itself) on a second
+  board with apply / abstain / dismiss pre-selected. Nothing changes in the book
+  unless the user picks or approves it. The translate harness routes here by
   default after the first translate wave and again when a finished book has new
   translations.
   Use when asked to "review the book's findings", "run the book review", "why do
   the judges keep flagging", "what's systemic in this book", "check for glossary or
-  address-map conflicts", or "book-review".
+  address-map conflicts", "put the findings on a board", "vote on the findings",
+  or "book-review".
 allowed-tools:
   - Bash
   - Read
@@ -40,21 +44,25 @@ Design and detector details: `docs/BOOK_REVIEW.md`.
 **Rules this stage never breaks:**
 
 - **Nothing changes without the user's pick.** The detectors, the report and the
-  review page are read-only; only `apply … --yes` writes, and from the board only
-  what the user approved.
-- **Subscription only.** The judge sweep is a headless wave; it refuses on a
-  metered login and has no override.
-- **It never deletes a finding.**
+  review pages are read-only; only `apply … --yes` and `findings-apply --yes`
+  write, and from a board only what the user approved there.
+- **Subscription only.** Triage, the judge sweep, the synthesis and the findings
+  vote are headless waves; each refuses on a metered login and has no override.
+- **It never deletes a finding.** Triage records a verdict beside it, and a
+  board decision is a mark plus a ledger row.
 
 **Pre-approved by the harness defaults.** When translate-harness hands over a book whose
 `status.defaults.flow` has `book_review_after_sample` / `book_review_after_full` set to `auto`
-(and the matching wave is due), the consent stops in steps 2 and 5 are pre-approved. Run
-`judge --estimate`, check it against `status.defaults.limits` and `wall.fits_background_cap`,
-and if it fits, go on to `judge --yes` in the same turn. If it doesn't fit, stop at step 2 as
-written. Step 5 works the same way when `flow.synthesis` is `auto`. The board (step 6) always
-stops. The sweep's CLI, model and width come from the book's `review_headless_cli` /
-`review_worker_model` / `review_concurrency` (`effective.cli_source: review-config`), so pass
-no `--cli` / `--worker-model` / `--concurrency` unless the user asked for different ones.
+(and the matching wave is due), the consent stop in step 2 is pre-approved. Run
+`triage --estimate` and `judge --estimate`, check them against `status.defaults.limits` and
+`wall.fits_background_cap`, and if they fit, go on to `triage --yes` and then `judge --yes` in
+the same turn. If not, stop at step 2 as written. Step 5 works the same way when
+`flow.synthesis` is `auto`, and step 6 when `flow.findings_vote` is `auto` (`skip` there:
+hand over only the patterns page). The boards (step 7) always stop. Every wave reads its own
+pins, so pass no `--cli` / `--worker-model` / `--concurrency` unless the user asked: the
+sweep and synthesis use `review_headless_cli` / `review_worker_model` / `review_concurrency`
+(`cli_source: review-config`), triage `triage_headless_cli` / `triage_worker_model` (else
+its calibrated pair), the vote `vote_headless_cli` / `vote_worker_model` (else Claude Opus).
 
 ## The CLI
 
@@ -63,7 +71,9 @@ object with a `_schema` block.
 
 | verb | spend | what it does |
 |---|---|---|
-| `status` | none, writes nothing | findings per judge, owed chapters per judge, last report |
+| `status` | none, writes nothing | findings per judge, owed chapters per judge, `triage` owed, last report, last `votes` |
+| `triage --estimate` | none, writes nothing | coded findings triage still owes, jobs, model + rung, CLI, floor, `calibrated`, `preflight_error` |
+| `triage --yes` | subscription | prepare → fanout → commit of the triage pass (`src/triage/pass_.py`); `nothing_to_do` is normal |
 | `judge` | none | the plan only: owed chapters per judge, chunks awaiting pass 2 |
 | `judge --estimate` | none (keeps drafts whose prompt is unchanged, clears the rest) | prepares the sweep and projects its tokens and wall time at the chosen width; spawns nothing |
 | `judge --yes [--concurrency N] [--job-timeout S]` | subscription | dialogue, address (when the book has a map) and editorial over owed chapters, then editorial pass 2, 10 at a time by default; a re-run after a cut-off resumes from the drafts already written |
@@ -78,14 +88,27 @@ object with a `_schema` block.
 | `apply --from-board --yes` | none | writes the picks the user **approved on the page**; refuses anything else |
 | `apply --select R-xxxxxx[,R-yyyyyy.2]` | none | dry run: the diff of every artifact the selection edits (for one or two items picked in the chat) |
 | `apply --select … --yes` | none | writes the changes through the normal save paths (history-logged) |
+| `vote` | none, writes nothing | the plan: open findings by judge and status, what is skipped and why |
+| `vote --estimate` | none (keeps drafts whose job is unchanged) | prepares the vote jobs; projects tokens and wall; spawns nothing |
+| `vote --yes` | subscription | runs the vote wave and commits `votes.json` (resumes) |
+| `findings-board` | none | the findings page's `url`, its counts, whether it is approved and why not |
+| `findings-apply` | none | dry run of the approved board's edits |
+| `findings-apply --yes` | none | writes the board the user **approved on the page**, through the judge-apply path |
 | `skip` | none | marks the current translations reviewed so the harness router moves on |
 
 ## Flow
 
-1. **`status`.** Lead with what has not been judged (`coverage.judges.*.owed`,
-   `unverified_editorial_chunks`). A book with nothing owed goes straight to step 4.
+1. **`status`.** Lead with what has not been triaged (`triage.triageable`) or judged
+   (`coverage.judges.*.owed`, `unverified_editorial_chunks`). A book with nothing owed
+   on either goes straight to step 4.
 
-2. **`judge --estimate`.** Relay one consent block: the judges and owed chapters
+2. **`triage --estimate`, then `judge --estimate`.** One consent block for both.
+   Triage's line first: `triageable` findings in `jobs` jobs, the model and its
+   `model_source`, the CLI (name it even when it is the default: triage pins its
+   own family), the `floor`, and whether the pair is `calibrated`; say so when it
+   is not. `preflight_error` set: relay it verbatim and stop (the triage-review
+   skill's notes on the Claude backup apply). `nothing_to_do`: one line, no wave.
+   Then the judges: the judges and owed chapters
    (`plan`), pass 1 jobs and tokens (`pass1`), the pass 2 ceiling
    (`adjudication`) and `effective` (CLI, model, effort). Give the width and the
    length on a line of their own, so the user sees both before anything starts:
@@ -103,7 +126,8 @@ object with a `_schema` block.
 
    **END your turn.**
 
-3. **On approval, `judge --yes`** with the same flags, including `--concurrency` and
+3. **On approval, `triage --yes`** (skip it when `nothing_to_do`), relaying
+   `suppressed` / `kept` and any failed jobs, **then `judge --yes`** with the same flags, including `--concurrency` and
    `--job-timeout` if the user changed them. Send stderr to a file, never `$null`. Progress goes there,
    and the first line names the job count and width. Report `summary` (ran, resumed,
    failed, missing, adjudication, errors). A `fatal` means nothing was committed:
@@ -143,10 +167,26 @@ object with a `_schema` block.
    `commit`. Re-run `fanout` for any `failed` job before committing. If the user
    only wants the coded report, stop after step 4.
 
-6. **Hand over the review page.** The user picks on a page, not by typing ids.
-   Run `board` and give them its `url`, with two or three lines on what stands
-   out (the priority-1 items, any `conflicts_with` pair, a retranslate the review
-   wants). **END your turn.** If `server_running` is false, ask them to start the
+6. **The findings vote.** Run `vote --estimate` (free). Relay one consent block:
+   `cards` and `by_status` (how many are retracted or filtered findings nobody has
+   seen, how many coded findings triage kept), `todo_jobs` (`resumed_drafts` will
+   not re-run), `projected_tokens`, `wall` on a line of its own (unknown when null),
+   and `effective` (CLI, model, effort; `repo-default` is Claude Opus). **END your
+   turn.** On approval run `vote --yes` with the same flags; relay `by_verdict`,
+   `new_findings` and any `failed` / `missing` jobs (`vote --yes` again resumes
+   them). `nothing_to_do`: say there is nothing open and skip the findings page.
+   Under `flow.findings_vote: auto` it runs without the stop while inside `limits`.
+
+7. **Hand over the review pages.** The user picks on pages, not by typing ids.
+   Run `board` and `findings-board` and give both `url`s in one message:
+   - **Patterns** (`/book-review/<slug>`): two or three lines on what stands out
+     (the priority-1 items, any `conflicts_with` pair, a retranslate the review
+     wants).
+   - **Findings** (`/book-review/<slug>/findings`): `by_default` (how many start
+     on apply, abstain, dismiss) and `new` (what the vote found that the judges
+     did not). Say the floors are uncalibrated, so the abstain band is wide.
+
+   **END your turn.** If `server_running` is false, ask them to start the
    web UI (`python web_ui/app.py`) instead of handing over a dead link.
 
    The page (`/book-review/<slug>`, also in the reader's card menu) shows every
@@ -163,7 +203,18 @@ object with a `_schema` block.
    Only with **one or two** recommendations, or when the user asks for the chat,
    present them inline instead and use `apply --select`.
 
-7. **When they come back, `board` again.** Handle `revise` first, then answer
+   The findings page lists every open finding, sorted from the vote's most
+   confident apply down to its most confident dismiss, in three bands. Each card
+   shows the judge's message, the vote and its reason, the change in a sentence of
+   context either side, and an Apply / Abstain / Dismiss control. The vote's
+   default is outlined and tagged "suggested"; a click fills the user's pick (a
+   pick equal to the default says "you confirmed"). A card with the judge's
+   wording and the vote's own shows both, and a radio picks the one to apply.
+   Applying a card moves any card that changes the same words to abstain. The
+   user approves the board as a whole at the bottom.
+
+8. **When they come back, `board` and `findings-board` again.** Patterns first:
+   handle `revise` first, then answer
    or act on each of `notes`: a note can change what they want applied.
    - `revise` (`{id: note}`): for each, write the changes the note asks for as a
      JSON file in the scratchpad, `{"patches": [...], "why": "one line on what
@@ -189,6 +240,16 @@ object with a `_schema` block.
    - `offer` rows: `retranslate` carries a preview command. Run it only through
      `.claude/skills/translate-harness/references/retranslate.md`, which has its own gate. `manual` needs a person
      or a code change.
+
+   Then the findings board:
+   - `approved: true`: run `findings-apply --yes` (send stderr to a file; it
+     realigns each chapter it edits). Relay `applied`, `dismissed`, the
+     `skipped` rows with their reasons, and `chapters_realigned`. Abstained cards
+     stay on the board for another round; a re-run of `vote` will not ask about
+     anything decided.
+   - not approved: relay `not_approved_because` and the `url`.
+   - Never apply a finding the board did not approve, and never edit a card's
+     wording yourself: the user picks between the wordings on the page.
 
    The page shows applied recommendations as applied. Another one goes stale
    only when something it edits changed: the passage it rewrites is gone, or the

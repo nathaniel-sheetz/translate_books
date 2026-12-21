@@ -5259,6 +5259,12 @@ _CONFIG_SET_KEYS = {
     "review_headless_cli": frozenset(state.CLI_VALUES),
     "review_worker_model": FREE_TEXT,
     "review_concurrency": POSITIVE_INT,
+    # The book review's findings vote: the CLI and model that vote apply /
+    # abstain / dismiss on every finding (src/book_review/vote.py). Unset means
+    # the pinned default there (Claude, Opus), never the review pair: the judges
+    # should not grade their own findings.
+    "vote_headless_cli": frozenset(state.CLI_VALUES),
+    "vote_worker_model": FREE_TEXT,
     # The Codex model `image_pass.py generate` runs a job on when neither the
     # job nor `--model` names one; several comma-separated give each candidate
     # of a job a different one. Read by `src/image_pass/jobs.py`.
