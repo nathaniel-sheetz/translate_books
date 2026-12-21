@@ -3,7 +3,8 @@ Which leaves of a scan could be plates, and contact sheets of them to look at.
 
 On the Archive a plate is an unnumbered leaf (:func:`sources.ia.candidate_leaves`),
 or a numbered one whose OCR is only a caption without its number (the page map
-counted the plate as a page: :func:`sources.ia.misnumbered_leaves`); among those are the plates' blank backs, the half-title and the like. Here the
+counted the plate as a page: :func:`sources.ia.misnumbered_leaves`); among
+those are the plates' blank backs, the half-title and the like. Here the
 small page images are measured: a blank has almost no ink, a text page has many
 OCR words, and a picture fills much of its page with mid-tones. The measures
 drop the plain blanks and rank the rest; the agent decides by looking at the

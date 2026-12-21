@@ -622,11 +622,12 @@ def _archive_candidates(job_dir: Path) -> int:
     """Move a job's candidates aside because its prompt or its input changed.
     Never deletes: each one cost minutes of plan usage and may still be the one
     wanted."""
-    # A composite's description goes with it: left behind, it would describe
+    # A composite's or a scan cut's description goes with it: left behind, it would describe
     # whatever picture next took that number.
     moved = (
         [p for p in job_dir.glob("cand_*.png")]
         + [p for p in job_dir.glob("cand_*.composite.json")]
+        + [p for p in job_dir.glob("cand_*.scan.json")]
         + [p for p in job_dir.glob("run_*") if p.is_dir()]
     )
     if not moved:

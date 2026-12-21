@@ -545,6 +545,18 @@ def test_reprepare_with_a_new_prompt_archives_candidates_instead_of_deleting(pro
     assert len(list((job_dir / "previous").glob("*/cand_01.png"))) == 1
 
 
+def test_a_scan_cut_s_note_moves_aside_with_its_candidate(project: Path):
+    _prepared(project)
+    ip_jobs.generate(project, runner=FakeCodex())
+    job_dir = ip_jobs.jobs_dir(project) / "map.jpg"
+    (job_dir / "cand_01.scan.json").write_text('{"plate": "mirror"}', encoding="utf-8")
+
+    out = ip_jobs.prepare(project, [{**TRANSLATE_JOB, "instruction": "Bolder lettering."}])
+    assert out["counts"]["archived_candidates"] == 1
+    assert not (job_dir / "cand_01.scan.json").exists()
+    assert len(list((job_dir / "previous").glob("*/cand_01.scan.json"))) == 1
+
+
 # --- generate --------------------------------------------------------------
 
 def test_estimate_runs_nothing(project: Path):

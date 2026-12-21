@@ -24,7 +24,7 @@ allowed-tools:
 
 The work that used to be the ChatGPT web UI plus copying files into
 `projects/<slug>/images/` by hand. The deterministic surface is one non-interactive
-CLI — **`scripts/image_pass.py`** — with twelve subcommands that each print JSON.
+CLI — **`scripts/image_pass.py`** — with thirteen subcommands that each print JSON.
 
 **Division of labour: you look, Codex draws, the user picks.** You `Read` each image
 and write its job. Codex only makes pixels. Nothing reaches `images/` until a human

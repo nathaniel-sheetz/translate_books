@@ -75,8 +75,13 @@ def licence_of(info: dict[str, Any], title: str = "") -> tuple[bool, str, Option
     if re.fullmatch(r"cc-by(-sa)?(-\d(\.\d)?)?(-[a-z]+)?", licence):
         artist = _meta(info, "Artist") or _meta(info, "Credit") or "unknown author"
         return True, f"Wikimedia Commons: {short}", f"{artist}, {short}, via Wikimedia Commons"
+    # Only for a file with no licence of its own: a GFDL or Free Art file asks for
+    # a credit this rule would not give.
+    labels = f"{licence} {_meta(info, 'LicenseShortName')}".lower()
+    unlicensed = "no restriction" in labels or "no known copyright restriction" in labels \
+        or not labels.strip()
     year = sc.year_of(_meta(info, "DateTimeOriginal")) or sc.year_of(title)
-    if year and year < sc.pd_cutoff():
+    if unlicensed and year and year < sc.pd_cutoff():
         return True, f"Wikimedia Commons: {short}; published {year}, before {sc.pd_cutoff()}", None
     return False, f"not a free licence for a sold book: {short}", None
 

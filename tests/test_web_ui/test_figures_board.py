@@ -41,7 +41,6 @@ def test_a_non_string_field_is_refused_and_nothing_is_saved(client, book):
         r = client.post("/api/project/fbook/figures/leaf035_1", json=body)
         assert r.status_code == 400, body
     assert (book / "figures.json").read_text(encoding="utf-8") == before
-    assert client.get("/api/project/fbook/figures").status_code == 200
 
 
 def test_a_string_field_saves_and_returns_the_row(client, book):

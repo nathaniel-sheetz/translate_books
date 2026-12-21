@@ -406,6 +406,40 @@ def test_a_later_printing_needs_the_first_year(book):
     assert out["usable"] == []
     out = pipeline.search(book, ids=["late2"], first_year=1913, fetch=fetch)
     assert "late2" in out["usable"]
+    # The scan the first search refused, named again with the year: now offered.
+    out = pipeline.search(book, ids=["late"], first_year=1913, fetch=fetch)
+    assert out["kept"] == ["late"] and "late" in out["usable"]
+
+
+def test_an_unsafe_identifier_from_the_search_is_refused(book):
+    def fetch(url):
+        assert "advancedsearch" in url, url
+        return json.dumps({"response": {"docs": [
+            {"identifier": "../x", "title": "Pollyanna", "date": "1913"},
+            {"identifier": "good", "title": "Pollyanna", "date": "1913"}]}}).encode()
+
+    out = pipeline.search(book, title="Pollyanna", fetch=fetch)
+    assert out["added"] == ["good"]
+    assert {"id": "../x", "error": "not an Archive identifier"} in out["errors"]
+    assert "../x" not in sc.load_state(book)["sources"]
+
+
+def test_an_unreadable_small_leaf_is_reported_and_deleted(book):
+    fake = FakeArchive()
+    pipeline.search(book, ids=["big", "small"], fetch=fake)
+    junk = sc.cache_dir(book, "big") / "small" / "leaf0005.jpg"
+    junk.parent.mkdir(parents=True)
+    junk.write_bytes(b"not a picture")
+
+    out = pipeline.leaves(book, fetch=fake)
+    assert out["status"] == "ok", out
+    big = next(s for s in out["sources"] if s["id"] == "big")
+    assert [u["leaf"] for u in big["unreadable"]] == [5] and not junk.exists()
+    small = next(s for s in out["sources"] if s["id"] == "small")
+    assert small["on_sheets"] == 1 and small["unreadable"] == []
+    # Run again: fetched afresh, and the plate is back on the sheets.
+    big = next(s for s in pipeline.leaves(book, fetch=fake)["sources"] if s["id"] == "big")
+    assert big["unreadable"] == [] and big["on_sheets"] == 1
 
 
 def test_a_local_folder_is_a_source(book, tmp_path):
@@ -502,10 +536,58 @@ def test_a_hand_box_recuts_from_the_page_on_disk_and_never_downloads(cut_book):
     assert sc.load_state(cut_book)["plates"]["mirror"]["sources"]["small"]["box"] is None
 
 
+def test_a_failed_recut_changes_nothing(cut_book, monkeypatch):
+    from src.image_pass.scans import board
+
+    assert board.save(cut_book, {"action": "recut", "plate": "mirror", "source": "big",
+                                 "box": [400, 500, 1400, 2000]})["status"] == "ok"
+    assert pipeline.pick(cut_book, {"mirror": "big"})["status"] == "ok"
+    before = sc.state_path(cut_book).read_text(encoding="utf-8")
+    monkeypatch.setattr(pipeline.cutter, "cut",
+                        lambda *a, **k: {"error": "no picture found on the page: give a box by hand"})
+
+    out = board.save(cut_book, {"action": "recut", "plate": "mirror", "source": "big", "box": None})
+    assert out["status"] == "error" and "no picture found" in out["error"]
+    assert sc.state_path(cut_book).read_text(encoding="utf-8") == before
+    plate = sc.load_state(cut_book)["plates"]["mirror"]
+    assert (plate["pick"], plate["pick_by"]) == ("big", "user")
+    assert plate["sources"]["big"]["box"] == [400, 500, 1400, 2000]
+    assert plate["sources"]["big"]["cut"]
+
+
+def test_an_unreadable_page_is_reported_deleted_and_fetched_again(cut_book):
+    page_file = sc.cache_dir(cut_book, "big") / "full" / "leaf0005.jpg"
+    page_file.write_bytes(b"not a picture")
+    state = sc.load_state(cut_book)
+    state["plates"]["mirror"]["sources"]["big"].pop("cut_key")
+    sc.save_state(cut_book, state)
+
+    out = pipeline.cut(cut_book, fetch=pipeline._offline)
+    assert out["status"] == "ok", out
+    assert out["errors"][0]["source"] == "big" and "unreadable page" in out["errors"][0]["error"]
+    assert not page_file.exists()
+    out = pipeline.cut(cut_book, fetch=FakeArchive())
+    assert out["errors"] == [] and page_file.is_file()
+
+
+def test_the_board_opens_with_a_scan_whose_pages_were_never_listed(cut_book):
+    from src.image_pass.scans import board
+
+    state = sc.load_state(cut_book)
+    del state["sources"]["big"]["zip"]
+    sc.save_state(cut_book, state)
+    plate = board.build(cut_book)["plates"][0]
+    cell = next(c for c in plate["cells"] if c["source"] == "big")
+    assert cell["page"] is not None  # the page already on disk still shows
+    assert board.save(cut_book, {"action": "recut", "plate": "mirror", "source": "big",
+                                 "box": None})["status"] == "error"
+
+
 @pytest.mark.parametrize("body", [
     None, {"action": "nope", "source": "big"}, {"action": "pick", "plate": "../x", "source": "big"},
     {"action": "drop", "source": "big", "dropped": "yes"},
     {"action": "recut", "plate": "mirror", "source": "big", "box": [5, 5, 1, 1]},
+    {"action": "recut", "plate": "mirror", "source": "big", "box": [0, 0, float("inf"), 10]},
     {"action": "recut", "plate": "mirror", "source": "big", "rotate": "sideways"},
 ])
 def test_a_bad_action_is_refused_and_changes_nothing(cut_book, body):
@@ -607,6 +689,9 @@ def test_a_commons_file_is_offered_only_under_a_free_licence():
     flickr = _commons_info("", "No restriction")
     assert commons.licence_of(flickr, "File:Christian herald (1913) (14763743734).jpg")[0]
     assert not commons.licence_of(flickr, "File:Christian herald (1950).jpg")[0]
+    # A licence of its own that asks for a credit is not overridden by the year.
+    assert not commons.licence_of(_commons_info("gfdl", "GFDL"), "File:Pollyanna 1913 plate.jpg")[0]
+    assert not commons.licence_of(_commons_info("", "Fair use"), "File:Pollyanna (1913).jpg")[0]
 
 
 class FakeCommons:

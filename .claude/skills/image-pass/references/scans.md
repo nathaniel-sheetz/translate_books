@@ -210,7 +210,8 @@ CC BY plate's `attribution` must be printed there.
 - **A printing's year is not the pictures' year, but it is an upper bound.** A 1914
   impression of a 1913 book is fine because 1914 is already before the cutoff. A
   later printing (a 1940 reissue) is offered only with `--first-year`, the year the
-  pictures were first published, which you must be able to show.
+  pictures were first published, which you must be able to show. For a scan
+  already found, name it again: `scans search --ids <id> --first-year <year>`.
 - **Commons:** public domain, CC0, CC BY or CC BY-SA. A file under no licence of its
   own ("No restrictions", the Archive's book pictures mirrored through Flickr) is
   offered by the same year rule, from its date or a year in its title. CC BY-NC, fair

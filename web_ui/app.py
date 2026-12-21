@@ -3157,16 +3157,6 @@ def figures_board_page(project_id):
     return redirect(f"/image-pass/{quote(project_id)}#type=new&ws=scans")
 
 
-@app.route("/api/project/<project_id>/figures", methods=["GET"])
-def figures_board_state(project_id):
-    from src import figures
-
-    project_dir, err = _figures_project(project_id)
-    if err:
-        return err
-    return jsonify(figures.board_state(project_dir))
-
-
 @app.route("/api/project/<project_id>/figures/paragraphs", methods=["GET"])
 def figures_board_paragraphs(project_id):
     from src import figures

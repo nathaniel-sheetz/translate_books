@@ -8,7 +8,7 @@ The ``image_pass.py scans`` commands, over ``.harness/images/scans/scans.json``.
     match    are a plate's cuts alike; is a plate one the book already has
     pick     which scan each plate is taken from
     drop     leave a scan out of the ranking and picks
-    recut    one plate from one scan again, with a hand box (the board's box editor)
+    recut    (board only) one plate from one scan again, with a hand box
     candidates  a plate that is one of the book's pictures, as a candidate on its card
     import   the picked cuts into the figures plan (``harness figures``)
     status   where it all stands
@@ -19,8 +19,10 @@ under ``cache/<source>/``, so a command run again fetches only what is missing.
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
+import math
 import re
 from urllib.parse import urlencode
 from concurrent.futures import ThreadPoolExecutor
@@ -138,8 +140,15 @@ def search(project_dir: Path, *, title: Optional[str] = None, author: Optional[s
         found.append(row)
     for row in found:
         sid = row["id"]
+        if not sc.is_safe_id(sid):
+            errors.append({"id": sid, "error": "not an Archive identifier"})
+            continue
         source = state["sources"].get(sid)
         if source:
+            # Named again with --first-year: a later printing the first search refused.
+            if first_year and sid in (ids or []):
+                source["first_year"] = first_year
+                _pd(source)
             kept.append(sid)
             continue
         source = {"kind": "ia", **{k: row.get(k) for k in (
@@ -328,12 +337,19 @@ def leaves(project_dir: Path, *, sources: Optional[list[str]] = None,
         if got.get("skip"):
             report.append({"id": sid, "skipped": got["skip"]})
             continue
-        candidates = []
+        candidates, unreadable = [], []
         for r in got["rows"]:
             small = _leaf_file(project_dir, sid, r["leaf"], "small")
             if not small.is_file():
                 continue
-            stats = lv.ink_stats(small)
+            try:
+                stats = lv.ink_stats(small)
+            except Exception as exc:  # noqa: BLE001
+                # A damaged download: drop it, or every run would trip on the cached copy.
+                small.unlink(missing_ok=True)
+                unreadable.append({"leaf": r["leaf"], "error": f"unreadable page, deleted "
+                                   f"so the next run fetches it again: {exc}"})
+                continue
             # A Commons file is a picture by definition: none is a blank or text page.
             dropped = None if source.get("kind") == "commons" else lv.verdict(stats, r.get("words"))
             candidates.append({**r, **stats, "score": lv.score(stats), "dropped": dropped})
@@ -356,7 +372,8 @@ def leaves(project_dir: Path, *, sources: Optional[list[str]] = None,
             "dropped": {why: sum(1 for c in candidates if c["dropped"] == why)
                         for why in {c["dropped"] for c in candidates if c["dropped"]}},
             "sheets": [str(p) for p in sheets], "failed": got["failed"][:5],
-            "failed_count": len(got["failed"]), "list_of_illustrations": got.get("list") or [],
+            "failed_count": len(got["failed"]), "unreadable": unreadable,
+            "list_of_illustrations": got.get("list") or [],
         })
     sc.save_state(project_dir, state)
     return _ok(sources=report, instructions=(
@@ -372,7 +389,7 @@ def _box(value: Any) -> Optional[list[int]]:
     if value is None:
         return None
     if (isinstance(value, (list, tuple)) and len(value) == 4
-            and all(isinstance(v, (int, float)) for v in value)):
+            and all(isinstance(v, (int, float)) and math.isfinite(v) for v in value)):
         x0, y0, x1, y1 = (int(v) for v in value)
         if x1 > x0 and y1 > y0 and min(x0, y0) >= 0:
             return [x0, y0, x1, y1]
@@ -468,12 +485,14 @@ WHOLE_PAGE = [0, 0, 10 ** 6, 10 ** 6]
 
 def _full_page(project_dir: Path, source: dict[str, Any], leaf: int) -> tuple[Optional[str], Path]:
     """``(url to fetch or None, where the full page is)``."""
-    path = _leaf_file(project_dir, source["id"], leaf, "full")
+    path = _leaf_file(project_dir, source.get("id", ""), leaf, "full")
     if source.get("kind") == "local":
         return None, path
     if source.get("kind") == "commons":
         found = _commons_file(source, leaf)
         return (found or {}).get("url"), path
+    if not source.get("zip"):  # leaves never ran, or the item lookup failed
+        return None, path
     return ia.leaf_url(source["id"], source["zip"], leaf, 0), path
 
 
@@ -531,12 +550,19 @@ def cut(project_dir: Path, *, plates: Optional[list[str]] = None,
             continue
         # A Commons file is already the picture: all of it, unless boxed by hand.
         whole = source.get("kind") == "commons" and not entry.get("box")
-        result = cutter.cut(page, box=WHOLE_PAGE if whole else entry.get("box"),
-                            rotate=entry.get("rotate", "none"), snap_edges=not whole,
-                            tone=entry.get("tone", "auto"), max_width=size[0], quality=size[1],
-                            out_book=sc.cut_path(project_dir, pid, sid),
-                            out_full=sc.full_path(project_dir, pid, sid),
-                            full_quality=sc.FULL_QUALITY)
+        try:
+            result = cutter.cut(page, box=WHOLE_PAGE if whole else entry.get("box"),
+                                rotate=entry.get("rotate", "none"), snap_edges=not whole,
+                                tone=entry.get("tone", "auto"), max_width=size[0], quality=size[1],
+                                out_book=sc.cut_path(project_dir, pid, sid),
+                                out_full=sc.full_path(project_dir, pid, sid),
+                                full_quality=sc.FULL_QUALITY)
+        except Exception as exc:  # noqa: BLE001
+            # A damaged download: drop it, or every run would trip on the cached copy.
+            page.unlink(missing_ok=True)
+            errors.append({"plate": pid, "source": sid, "error": f"unreadable page, deleted "
+                           f"so the next run fetches it again: {exc}"})
+            continue
         if whole and not result.get("error"):
             result["box_from"] = "whole"
         if result.get("error"):
@@ -695,6 +721,8 @@ def recut(project_dir: Path, plate_id: str, source_id: str, *,
     url, page = _full_page(project_dir, source, entry["leaf"])
     if url and not page.is_file():
         return _err("the page is not downloaded yet: ask the agent to run `scans cut`")
+    # A re-cut that fails changes nothing: not the cut, the hand box, or the pick.
+    before = copy.deepcopy(state)
     entry["box"] = box
     if rotate is not None:
         entry["rotate"] = rotate
@@ -702,10 +730,11 @@ def recut(project_dir: Path, plate_id: str, source_id: str, *,
         entry["tone"] = tone
     sc.save_state(project_dir, state)
     done = cut(project_dir, plates=[plate_id], sources=[source_id], fetch=_offline)
-    if done["status"] != "ok":
-        return done
-    if done["errors"]:
-        return _err(done["errors"][0]["error"], plates=done["plates"])
+    if done["status"] != "ok" or done["errors"]:
+        sc.save_state(project_dir, before)
+        if done["status"] != "ok":
+            return done
+        return _err(done["errors"][0]["error"], plates=_plate_rows(project_dir, before))
     return done
 
 

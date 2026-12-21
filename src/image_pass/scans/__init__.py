@@ -7,7 +7,7 @@ thumbnails. The same edition, or another one, is usually scanned on the
 Internet Archive, or the user has a scan or PDF of their own. This package is
 the deterministic half of bringing those pictures in:
 
-- :mod:`sources.ia`, :mod:`sources.local`: where the scans come from (search,
+- :mod:`sources.ia`, :mod:`sources.commons`, :mod:`sources.local`: where the scans come from (search,
   page images at any size, the page-number map, the OCR text).
 - :mod:`leaves`: which leaves of a scan could be plates, and contact sheets of
   them for the agent to look at.
