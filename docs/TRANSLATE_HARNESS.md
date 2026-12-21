@@ -288,7 +288,8 @@ machine label `applied`, never `resolved`. Neither verb needs the web UI to be r
 `config-set --key` accepts exactly: `backend`, `footnotes_decision`, `headless_cli`,
 `always_include_dialogue`, `always_include_image_instructions`, `headless_extra_flags`,
 `headless_prompt_cache`, `triage_headless_cli`, `triage_worker_model`,
-`triage_after_coded`, `image_model`, `book_review_canary`,
+`triage_after_coded`, `image_model`, `figure_max_width`, `figure_quality`,
+`book_review_canary`,
 `book_review_after_translate`, `review_headless_cli`, `review_worker_model`,
 `review_concurrency`, and the thirteen `headless_effort_*` keys (`translate`,
 `judges`, `annotations`, `footnotes`, `footnote_scan`, `triage`, `decisions_scan`,
@@ -317,7 +318,10 @@ defaults file's `review` block.
 
 `image_model` belongs to the image pass: the Codex model `image_pass.py generate` runs
 a job on when neither the job nor `--model` names one (see
-[`CLI_REFERENCE.md`](CLI_REFERENCE.md)).
+[`CLI_REFERENCE.md`](CLI_REFERENCE.md)). `figure_max_width` and `figure_quality`
+are the width in pixels and JPEG quality a picture cut from a scan is saved at for
+the book (`image_pass.py scans cut`; default 1000 at 80, since Kindle charges
+delivery by the megabyte).
 
 ### Collections
 

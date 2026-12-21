@@ -531,10 +531,11 @@ python scripts/image_pass.py composite --project my-book --json-file composites.
 python scripts/image_pass.py apply     --project my-book --from-board --dry-run
 python scripts/image_pass.py cover-compose --project my-book --title "Mi libro" --swatches
 python scripts/image_pass.py verify    --project my-book
+python scripts/image_pass.py scans search --project my-book --title "My Book" --author Smith
 ```
 
 Sub-verbs: `inventory`, `backfill`, `triage`, `board`, `prepare`, `generate`, `check`,
-`composite`, `cover-compose`, `apply`, `revert`, `verify`. `generate` runs the Codex CLI on a ChatGPT subscription (never a metered key —
+`composite`, `cover-compose`, `apply`, `revert`, `verify`, `scans`. `generate` runs the Codex CLI on a ChatGPT subscription (never a metered key —
 see [`LLM_PROVIDERS.md`](LLM_PROVIDERS.md)) to translate lettering, clean scans, make a
 cover or replace an illustration. `apply` keeps the original filename and format, so no
 `[IMAGE:…]` token changes, and backs the original up to `images_original/` first.
@@ -554,6 +555,18 @@ written to the ledger at `apply`. One `generate` runs per book at a time: a seco
 refused while the first holds `.harness/images/.generate.lock`, and so is a `prepare`,
 which would archive the folders the run is reading from. Progress goes to
 stderr, one line per finished candidate.
+
+`scans` brings in a book's pictures from a scanned edition, with no Codex and no spend:
+`search` (the Internet Archive by `--title`/`--author` or `--ids`, Wikimedia Commons by
+`--commons`, or a `--local` folder or PDF), `leaves` (contact sheets of each scan's
+plate leaves), `triage` (which leaf is which plate), `cut` (fetch the leaves full size,
+cut, rank), `match` (is a plate one of the book's own pictures), `import` (new plates
+into `figures.json`, placed by caption) or `candidates` (a matched plate as a candidate
+on its picture's card), plus `pick`, `drop` and `status`. Only public-domain scans are
+offered (printed before the current year − 95, or `--first-year`); a Commons picture
+needs a free licence. The user picks on the board's "Pictures from scans" workspace
+(`/image-pass/<id>#type=new&ws=scans`); the flow is in
+`.claude/skills/image-pass/references/scans.md`.
 
 `backfill` is for a Gutenberg book ingested with the page's thumbnails: it reads the
 source page again (`--source`, default the URL recorded in `project.json`), fetches the

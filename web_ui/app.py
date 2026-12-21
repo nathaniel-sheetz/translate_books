@@ -2979,6 +2979,73 @@ def serve_image_board_cover(project_id, filename):
     return send_from_directory(str(folder), filename)
 
 
+# The "Pictures from scans" workspace on the image board's New images tab
+# (src.image_pass.scans.board): its state, the page's three actions (a scan
+# left out, a plate's pick, a hand box) and the pictures under the scans folder.
+
+def _scans_wire(project_id: str, state: dict) -> dict:
+    """The workspace for the browser: every picture's path in the scans folder
+    turned into a URL."""
+    base = f"/projects/{quote(project_id)}/image-pass/scans/"
+
+    def url(pic):
+        if not pic:
+            return None
+        return {**{k: v for k, v in pic.items() if k != "rel"},
+                "url": f"{base}{quote(pic['rel'])}?v={pic['v']}"}
+
+    for source in state["sources"]:
+        source["sheets"] = [url(pic) for pic in source["sheets"]]
+    for plate in state["plates"]:
+        for cell in plate["cells"]:
+            for field in ("cut", "preview", "page", "small"):
+                cell[field] = url(cell[field])
+    from src import figures
+
+    project_dir = _resolve_project_dir(project_id)
+    for fig in state["figures"]:
+        # `v` is the picture's mtime: a recut keeps the file's name.
+        path = figures.picture_path(project_dir, fig["id"])
+        stamp = int(path.stat().st_mtime) if path else 0
+        fig["picture_url"] = (f"/api/project/{quote(project_id)}/figures/"
+                              f"{quote(fig['id'])}/picture?v={stamp}")
+    return state
+
+
+@app.route("/api/project/<project_id>/image-pass/scans", methods=["GET", "POST"])
+def image_board_scans(project_id):
+    """GET the workspace; POST one action (``{action: pick|drop|recut, ...}``),
+    answered with the workspace rebuilt."""
+    from src.image_pass.scans import board as scans_board
+
+    if not _safe_id(project_id):
+        return jsonify({"error": "Bad request"}), 400
+    project_dir = _resolve_project_dir(project_id)
+    if not project_dir.exists():
+        return jsonify({"error": "Project not found"}), 404
+    if request.method == "POST":
+        done = scans_board.save(project_dir, request.get_json(silent=True))
+        if done.get("status") != "ok":
+            return jsonify({"error": done.get("error") or "Not saved"}), 400
+    return jsonify(_scans_wire(project_id, scans_board.build(project_dir)))
+
+
+@app.route("/projects/<project_id>/image-pass/scans/<path:filename>")
+def serve_image_board_scans(project_id, filename):
+    """A picture from the scans folder: a cut, a page, a preview, a sheet."""
+    from src.image_pass import IMAGE_SUFFIXES
+    from src.image_pass.scans import scans_dir
+
+    if not _safe_id(project_id):
+        return "Bad request", 400
+    if Path(filename).suffix.lower() not in IMAGE_SUFFIXES:
+        return jsonify({"error": "Not a picture"}), 404
+    folder = scans_dir(_resolve_project_dir(project_id))
+    if not folder.is_dir():
+        return jsonify({"error": "No scans on file"}), 404
+    return send_from_directory(str(folder), filename)
+
+
 # ---------------------------------------------------------------------------
 # Book review board (/book-review/<id>): the recommendations a book review
 # wrote, with the evidence behind each. The state, the dry run of what is
@@ -3065,11 +3132,12 @@ def book_review_approve(project_id):
 
 
 # ---------------------------------------------------------------------------
-# Figures board (/figures/<id>): pictures with captions added to a book after
-# its text (src.figures). The page edits only figures.json: the Spanish
-# captions, each figure's chapter and paragraph, and its approval. It shows
-# where each one would land, on both sides, from a dry run on the chunks as
-# they are. Inserting stays with `harness figures apply`.
+# Figures (src.figures): pictures with captions added to a book after its text.
+# Their cards live in the image board's "Pictures from scans" workspace; these
+# routes are what the cards call. They edit only figures.json: the Spanish
+# captions, each figure's chapter and paragraph, and its approval, and each
+# row carries where the figure would land, on both sides, from a dry run on
+# the chunks as they are. Inserting stays with `harness figures apply`.
 # ---------------------------------------------------------------------------
 
 def _figures_project(project_id: str):
@@ -3083,23 +3151,10 @@ def _figures_project(project_id: str):
 
 @app.route("/figures/<project_id>")
 def figures_board_page(project_id):
-    """Every planned figure: its picture, captions, place and approval."""
+    """The old figures board: now the image board's scans workspace."""
     if not _safe_id(project_id):
         return "Bad request", 400
-    if not _resolve_project_dir(project_id).exists():
-        return "Project not found", 404
-    return render_template("figures_board.html", t=_reader_strings(), lang=_get_ui_lang(),
-                           project_id=project_id, project_title=_project_title(project_id))
-
-
-@app.route("/api/project/<project_id>/figures", methods=["GET"])
-def figures_board_state(project_id):
-    from src import figures
-
-    project_dir, err = _figures_project(project_id)
-    if err:
-        return err
-    return jsonify(figures.board_state(project_dir))
+    return redirect(f"/image-pass/{quote(project_id)}#type=new&ws=scans")
 
 
 @app.route("/api/project/<project_id>/figures/paragraphs", methods=["GET"])

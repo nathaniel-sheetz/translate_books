@@ -2,6 +2,22 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.93.0.0] - 2026-12-20
+
+### Added
+- **A book's pictures from old scans.** `image_pass.py scans` (search, leaves, triage, cut, match, pick, drop, candidates, import, status) finds public-domain editions on the Internet Archive, in a local folder of page images or a PDF, or as single pictures on Wikimedia Commons. It measures each scan's candidate leaves and makes contact sheets of them, reads the list of illustrations from the OCR, and cuts each plate from each scan: the picture found on its page, snapped to its printed frame, turned upright, toned and sized for the book. It ranks the scans of each plate, matches plates against the pictures the book already has, and hands the picked cuts to `figures.json`. Only scans printed before the public-domain cutoff are offered, or a later printing with `--first-year`. A Commons picture is offered under its own free licence, and its credit line is recorded.
+- **A "Pictures from scans" workspace on the image board.** It shows the scans and which are in use, every plate in every scan with a pick for each plate, and the picked cut over its page with a box editor that re-cuts from the page on disk (never downloading). It also holds the figure cards (caption, place, approval). A plate that matches one of the book's pictures becomes a candidate on that picture's card and lands with `apply --from-board`.
+- **Placement by caption.** A figure is placed by its caption's words, then by the OCR of the page it faced, before the old subject rule. Words that are only characters' names don't place a figure, and a place right after a lead-in (a paragraph ending in a colon or a dash) moves past what it introduces. The book size for figures is a per-book `config-set` key.
+- The image-pass skill gains `references/scans.md`.
+
+### Changed
+- **The old `/figures/<id>` board is now part of the image board** and redirects to the scans workspace. Its unused `GET /api/project/<id>/figures` route is removed.
+- **A `<group>/<id>` project path is read the same way by `harness` and `image_pass`.**
+
+### Fixed
+- The Archive's page map can number a plate and its blank back straight through. Such a plate is now still offered, and the facing-page lookup takes the nearest leaf that shows its number.
+- When a job's candidates move aside because its prompt changed, a scan cut's note (`cand_NN.scan.json`) now moves with them.
+
 ## [0.92.0.0] - 2026-12-13
 
 ### Added

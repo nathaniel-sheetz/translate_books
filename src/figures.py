@@ -49,6 +49,9 @@ from typing import Optional
 PLAN_FILE = "figures.json"
 PREFIX = "plate_"
 ANCHOR_CHARS = 120
+# The picture keeps its own format: the EPUB declares its media type from the
+# extension.
+IMAGE_SUFFIXES = (".jpg", ".jpeg", ".png", ".gif", ".webp")
 
 _BLOCK_SEP_RE = re.compile(r"\n\s*\n")
 _IMAGE_RE = re.compile(r"^\[IMAGE:(images/[^:\]]+)(?::[^\]]*)?\]$")
@@ -178,8 +181,174 @@ def chapters_en(project_dir: Path) -> list[tuple[str, list[tuple[str, str]]]]:
     return out
 
 
+def _words(text: str) -> list[str]:
+    """Folded, lower-case words, apostrophes kept inside a word only."""
+    return [w.strip("'") for w in re.findall(r"[a-z0-9']+", _fold(text).lower()) if w.strip("'")]
+
+
+def _paragraphs(book: list, taken: Optional[set]):
+    """``(chapter_index, chapter_id, chunk_id, block)`` for every paragraph a
+    figure could follow: not a chapter's heading, an image or a caption, nor a
+    paragraph another figure has taken."""
+    for ci, (chapter, chunks) in enumerate(book):
+        for n, (chunk_id, text) in enumerate(chunks):
+            for k, (_, _, blk) in enumerate(blocks(text)):
+                if (n == 0 and k == 0) or blk.startswith("["):
+                    continue
+                if (chapter, _anchor_of(blk)) in (taken or ()):
+                    continue
+                yield ci, chapter, chunk_id, blk
+
+
+def _place(ci: int, chapter: str, chunk_id: str, blk: str, how: str, **extra) -> dict:
+    return {"chapter_id": chapter, "chunk_id": chunk_id, "anchor_en": _anchor_of(blk),
+            "chapter_index": ci, "how": how, **extra}
+
+
+def _shingles(words: list[str], n: int) -> set[tuple[str, ...]]:
+    return {tuple(words[i:i + n]) for i in range(len(words) - n + 1)}
+
+
+# Words too common to say a paragraph is the one a caption quotes.
+_SMALL_WORDS = frozenset("""
+a an and are as at be but by for from had has have he her him his i in is it its
+me my no not of on or our she so that the their them they this to up was we were
+what who will with you your
+""".split())
+
+
+def _names(book: list) -> set[str]:
+    """Words the book's English never writes in lower case: its proper names
+    (``buffy``, ``tricksey``), folded and lower-cased like :func:`_words`."""
+    seen_lower, seen = set(), set()
+    for _, chunks in book:
+        for _, text in chunks:
+            for w in re.findall(r"[A-Za-z][A-Za-z']*", _fold(text)):
+                w = w.strip("'")
+                if not w:
+                    continue
+                seen.add(w.lower())
+                if w[0].islower():
+                    seen_lower.add(w.lower())
+    return seen - seen_lower
+
+
+def _telling(words, names: set[str]) -> bool:
+    """Whether *words* hold one that is neither a name nor a small word: two
+    characters' names and an "and" are in many paragraphs, not only this one."""
+    return any(w not in names and w not in _SMALL_WORDS for w in words)
+
+
+def place_by_caption(book: list, captions_en: list[str], taken: Optional[set] = None) -> dict:
+    """After the paragraph that holds a caption's words: most period captions
+    quote the text ("Are you Miss—Pollyanna?" she faltered). The whole phrase
+    first; failing that, the paragraph holding most of its three-word runs (at
+    least 60%), if one stands out.
+
+    The words shared must include one that is neither a proper name nor a
+    small word. "Buffy-Bob and Tricksey-Wee receive visitors" shares 60% of its
+    runs with "Buffy-Bob and Tricksey-Wee were listening", but only the names:
+    that is not the scene, and the next reading (the facing page) is better."""
+    paras = list(_paragraphs(book, taken))
+    words_of = [(p, _words(p[3])) for p in paras]
+    names = _names(book)
+    for cap in captions_en:
+        words = _words(cap)
+        if len(words) < 3:
+            continue
+        phrase = " " + " ".join(words) + " "
+        if _telling(words, names):
+            hits = [p for p, w in words_of if phrase in " " + " ".join(w) + " "]
+            if hits:
+                return _place(*hits[0], how="caption", ambiguous=len(hits) > 1)
+        grams = _shingles(words, 3)
+        if len(grams) < 3:
+            continue
+        scored = []
+        for p, w in words_of:
+            shared = grams & _shingles(w, 3)
+            if _telling((x for g in shared for x in g), names):
+                scored.append((len(shared) / len(grams), p))
+        scored.sort(key=lambda t: -t[0])
+        if scored and scored[0][0] >= 0.6 and (len(scored) == 1 or scored[1][0] < scored[0][0]):
+            return _place(*scored[0][1], how="caption", score=round(scored[0][0], 2))
+    return {}
+
+
+def place_by_facing_text(book: list, facing_text: Optional[str],
+                         taken: Optional[set] = None) -> dict:
+    """After the last paragraph of the page the plate faces, found by the OCR
+    text of that page: the chapter sharing most of its four-word runs, then the
+    last paragraph there sharing at least two."""
+    words = _words(facing_text or "")
+    grams = _shingles(words, 4)
+    if len(grams) < 5:
+        return {}
+    paras = list(_paragraphs(book, taken))
+    scored = [(len(grams & _shingles(_words(p[3]), 4)), p) for p in paras]
+    by_chapter: dict[int, int] = {}
+    for n, p in scored:
+        by_chapter[p[0]] = by_chapter.get(p[0], 0) + n
+    if not by_chapter or max(by_chapter.values()) < 3:
+        return {}
+    best = max(by_chapter, key=by_chapter.get)
+    on_page = [p for n, p in scored if p[0] == best and n >= 2]
+    if not on_page:
+        return {}
+    return _place(*on_page[-1], how="facing_page")
+
+
 def suggest_place(project_dir: Path, captions_en: list[str],
-                  book: Optional[list] = None, taken: Optional[set] = None) -> dict:
+                  book: Optional[list] = None, taken: Optional[set] = None,
+                  facing_text: Optional[str] = None) -> dict:
+    """Where a figure goes, by the first of three readings that finds a place:
+    the caption's own words in the text (:func:`place_by_caption`), the text of
+    the page the plate faced in the scan (:func:`place_by_facing_text`), and
+    the subject a bird-book caption names (:func:`place_by_subject`). The
+    result says which in ``how``. A place after a lead-in ("the giant said⁠—")
+    moves down past what it introduces (:func:`past_lead_in`)."""
+    book = book if book is not None else chapters_en(project_dir)
+    place = (place_by_caption(book, captions_en, taken)
+             or place_by_facing_text(book, facing_text, taken)
+             or place_by_subject(project_dir, captions_en, book, taken))
+    return past_lead_in(book, place, taken)
+
+
+# A paragraph that hands over to the next one: "At length the giant said⁠—",
+# "muttered the following words:—", "as follows:".
+_LEAD_IN_RE = re.compile(r"[:\u2014\u2013]\s*$")
+
+
+def _is_lead_in(block: str) -> bool:
+    return bool(_LEAD_IN_RE.search(block.replace("\u2060", "").rstrip()))
+
+
+def past_lead_in(book: list, place: dict, taken: Optional[set] = None) -> dict:
+    """A place right after a paragraph that introduces the next one (it ends in
+    a colon or a dash) splits the lead-in from the speech or verse it opens, so
+    the figure moves down to after the paragraph that follows, in the same
+    chapter, as many times as that one is a lead-in too. ``moved_from`` keeps
+    the place it was found at."""
+    if not place or not place.get("anchor_en"):
+        return place
+    paras = [p for p in _paragraphs(book, taken) if p[1] == place["chapter_id"]]
+    anchor = _fold(place["anchor_en"])
+    at = next((i for i, p in enumerate(paras)
+               if p[2] == place.get("chunk_id") and _fold(p[3]).startswith(anchor)), None)
+    if at is None or not _is_lead_in(paras[at][3]):
+        return place
+    i = at
+    while i + 1 < len(paras) and _is_lead_in(paras[i][3]):
+        i += 1
+    if i == at:
+        return place
+    ci, chapter, chunk_id, blk = paras[i]
+    return {**place, "chunk_id": chunk_id, "anchor_en": _anchor_of(blk),
+            "moved_from": place["anchor_en"]}
+
+
+def place_by_subject(project_dir: Path, captions_en: list[str],
+                     book: Optional[list] = None, taken: Optional[set] = None) -> dict:
     """Where a figure goes: the chapter about its subject, after the first
     paragraph there that names it.
 
@@ -228,7 +397,7 @@ def suggest_place(project_dir: Path, captions_en: list[str],
             if hit:
                 cand = {"chapter_id": chapter, "chunk_id": chunk_id,
                         "anchor_en": _anchor_of(hit), "subject": nick or kind,
-                        "chapter_index": ci, "counts_top": top}
+                        "chapter_index": ci, "counts_top": top, "how": "subject"}
                 if best is None or ci < best["chapter_index"]:
                     best = cand
                 break
@@ -253,7 +422,8 @@ def _read_source(path: Path) -> list[dict]:
         img = Path(r["image"])
         out.append({"id": r.get("name") or img.stem, "src": str((path.parent / img).resolve()),
                     "captions_en": texts, "doubtful_en": doubtful,
-                    "leaf": r.get("leaf"), "facing_page": r.get("facing_page")})
+                    "leaf": r.get("leaf"), "facing_page": r.get("facing_page"),
+                    "facing_text": r.get("facing_text"), "provenance": r.get("provenance")})
     return out
 
 
@@ -274,17 +444,22 @@ def import_figures(project_dir: Path, source: Path) -> dict:
             continue
         if fig:
             fig.update({k: row[k] for k in ("src", "captions_en", "doubtful_en",
-                                             "leaf", "facing_page")})
+                                             "leaf", "facing_page", "provenance")})
             refreshed.append(row["id"])
             continue
-        place = suggest_place(project_dir, row["captions_en"], book, taken)
+        place = suggest_place(project_dir, row["captions_en"], book, taken,
+                              facing_text=row.get("facing_text"))
         taken.add((place.get("chapter_id"), place.get("anchor_en")))
         names = [caption_name(c) for c in row["captions_en"]]
+        suffix = Path(row["src"]).suffix.lower()
+        suffix = suffix if suffix in IMAGE_SUFFIXES else ".jpg"
+        row = {k: v for k, v in row.items() if k != "facing_text"}
         fig = {
-            **row, "image": f"images/{PREFIX}{row['id']}.jpg",
+            **row, "image": f"images/{PREFIX}{row['id']}{suffix}",
             "captions_es": [], "alt_en": " / ".join(_title(n) for n in names), "alt_es": "",
             "chapter_id": place.get("chapter_id"), "chunk_id": place.get("chunk_id"),
             "anchor_en": place.get("anchor_en"), "subject": place.get("subject"),
+            "placed_by": place.get("how"),
             "status": "draft",
         }
         if not place:
@@ -351,6 +526,26 @@ def _alignment_rows(project_dir: Path, chapter_id: str) -> list[dict]:
         return []
     data = json.loads(path.read_text(encoding="utf-8"))
     return data.get("alignments", []) if isinstance(data, dict) else []
+
+
+def _en_spans(source: str, rows: list[dict]) -> dict[int, tuple[int, int]]:
+    """Where each row's English sentence sits in the chunk's source, found in
+    ``en_idx`` order: a sentence that recurs ("Dee, dee, dee!") is placed at its
+    own occurrence, not at the first one in the chapter."""
+    spans: dict[int, tuple[int, int]] = {}
+    pos = 0
+    seen = set()
+    for r in sorted(rows, key=lambda r: (r.get("en_idx") or 0, r.get("es_idx") or 0)):
+        idx, en = r.get("en_idx"), (r.get("en") or "").strip()
+        if idx is None or not en or idx in seen:
+            continue
+        seen.add(idx)
+        at = source.find(en, pos)
+        if at < 0:
+            continue
+        spans[idx] = (at, at + len(en))
+        pos = at + 1
+    return spans
 
 
 def _es_positions(translated: str, rows: list[dict]) -> dict[int, int]:
@@ -425,9 +620,13 @@ def plan_insert(project_dir: Path, fig: dict, captions: bool = True) -> dict:
     # The Spanish side: the last Spanish sentence aligned to the English paragraph.
     rows = [r for r in _alignment_rows(project_dir, fig["chapter_id"])
             if r.get("chunk_id") == path.stem]
-    para = _fold(en_block)
-    mine = [r for r in rows if (r.get("en") or "").strip() and _fold(r["en"]) in para
-            and r.get("es")]
+    spans = _en_spans(src, rows)
+    mine = [r for r in rows if r.get("es") and r.get("en_idx") in spans
+            and en_start <= spans[r["en_idx"]][0] and spans[r["en_idx"]][1] <= en_end]
+    if not mine:  # the English sentences could not be found in order: by content
+        para = _fold(en_block)
+        mine = [r for r in rows if (r.get("en") or "").strip() and _fold(r["en"]) in para
+                and r.get("es")]
     if not mine:
         return no("no aligned Spanish for the anchor paragraph; run `harness align` "
                   "for the chapter, or anchor on another paragraph")
@@ -657,7 +856,7 @@ def status(project_dir: Path) -> dict:
                         for f in figs]}
 
 
-# ── the board (/figures/<id>) ───────────────────────────────────────────────
+# ── the board (the image board's scans workspace, /image-pass/<id>) ───────
 
 
 def chapter_list(project_dir: Path) -> list[dict]:

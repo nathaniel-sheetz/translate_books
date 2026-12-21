@@ -5263,6 +5263,12 @@ _CONFIG_SET_KEYS = {
     # job nor `--model` names one; several comma-separated give each candidate
     # of a job a different one. Read by `src/image_pass/jobs.py`.
     "image_model": FREE_TEXT,
+    # The size a picture brought in from a scan is saved at for the book
+    # (`image_pass.py scans cut`): its width in pixels and its JPEG quality.
+    # Default 1000 at 80; Kindle charges delivery by the megabyte. Read by
+    # `src/image_pass/scans/__init__.py` `book_size`.
+    "figure_max_width": POSITIVE_INT,
+    "figure_quality": POSITIVE_INT,
     # Prompt-prefix opt-ins. Read at render time by ``translate_prepare`` (never
     # baked into chunks/*.json), so these stay adjustable mid-book: change one and
     # re-run ``translate-prepare`` and only the chunks that still need a
@@ -6092,7 +6098,7 @@ def figures(
         result["instructions"] = (
             "Draft captions_es (and alt_es) for every figure with the book's glossary names, "
             "write them with `figures set --file`, then show the user the board at "
-            f"/figures/{project_dir.name} to check places and approve.")
+            f"/image-pass/{project_dir.name}#type=new&ws=scans to check places and approve.")
         return result
     if action == "set":
         edits, err = _read_edits_file(file)
