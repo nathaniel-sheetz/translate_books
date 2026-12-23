@@ -33,9 +33,9 @@ def test_a_footnote_added_after_the_build_makes_the_epub_stale(tmp_path):
     project_dir = _project(tmp_path)
     epub = _epub(project_dir, 3)
     os.utime(epub, (1_000_000, 1_000_000))
-    assert "annotations.jsonl" not in site_texts._newer_than(epub, project_dir)
+    assert "annotations.jsonl" not in site_texts.newer_than(epub, project_dir)
     (project_dir / "annotations.jsonl").write_text('{"type": "footnote"}\n', encoding="utf-8")
-    assert "annotations.jsonl" in site_texts._newer_than(epub, project_dir)
+    assert "annotations.jsonl" in site_texts.newer_than(epub, project_dir)
 
 
 # ── the edition ─────────────────────────────────────────────────────────────

@@ -1,5 +1,5 @@
 {
-  "about": "Per-user settings for the free-library EPUB (build target `libre`). Copy to publish_defaults.json (gitignored) to make them your own; this example is what a clone without one reads. `license` is stated on the copyright page of every build whose target is listed in `targets`: `statement` takes {name} and {url}, `statement_modernized` replaces it for a book in modernize mode (an old Spanish text brought up to date, not a translation), and `scripture_carveout` is added when the book's quotations.json has NBLA rows. A book overrides any field with its own project.json `license`, or opts out with `\"license\": null`. `site.url` and `site.feedback_url` fill {{SITIO}} and {{COMENTARIOS}} in the translator note, the copyright page and Sobre este libro; the feedback link gets ?libro=<site_slug>&edicion=<status> appended. A blank one leaves its link as plain text. `site.repo_dir` is the local checkout of the site repo, where `harness.py site-export` writes a book's adaptaciones.md and padres.md. `edition_label` is the title-page line built from project.json `edition` {version, status}.",
+  "about": "Per-user settings for the free-library EPUB (build target `libre`). Copy to publish_defaults.json (gitignored) to make them your own; this example is what a clone without one reads. `license` is stated on the copyright page of every build whose target is listed in `targets`: `statement` takes {name} and {url}, `statement_modernized` replaces it for a book in modernize mode (an old Spanish text brought up to date, not a translation), and `scripture_carveout` is added when the book's quotations.json has NBLA rows. A book overrides any field with its own project.json `license`, or opts out with `\"license\": null`. `site.url` and `site.feedback_url` fill {{SITIO}} and {{COMENTARIOS}} in the translator note, the copyright page and Sobre este libro; the feedback link gets ?libro=<site_slug>&edicion=<status> appended. A blank one leaves its link as plain text. `site.repo_dir` is the local checkout of the site repo, where `harness.py site-export` writes a book's adaptaciones.md and padres.md. `edition_label` is the title-page line built from project.json `edition` {version, status}. `archive` shapes the archive.org item `free_release.py` makes: `identifier_prefix` + `site_slug` is its permanent address, `subjects` go on every book beside its own tags (10 in all), `credit` / `credit_modernized` take {translator}, `status_<status>` follows it, `page_line` takes {url}. `uploader` is the email of the archive.org account, which every item shows publicly; blank means `correo` in the site repo's sitio.toml.",
   "license": {
     "name": "CC BY-NC-SA 4.0",
     "url": "https://creativecommons.org/licenses/by-nc-sa/4.0/deed.es",
@@ -13,5 +13,18 @@
     "feedback_url": "",
     "repo_dir": ""
   },
-  "edition_label": "Versión {version} ({status})"
+  "edition_label": "Versión {version} ({status})",
+  "archive": {
+    "identifier_prefix": "my-library-",
+    "subjects": [
+      "My Library"
+    ],
+    "collection": "opensource",
+    "uploader": "",
+    "credit": "Traducción al español de {translator}, hecha con ayuda de inteligencia artificial. El traductor aprobó cada corrección.",
+    "credit_modernized": "Edición modernizada por {translator}, hecha con ayuda de inteligencia artificial. El editor aprobó cada corrección.",
+    "status_revisada": "Edición revisada: el libro se leyó completo antes de publicarse.",
+    "status_beta": "Edición beta: el libro todavía no se ha leído completo de principio a fin.",
+    "page_line": "Página del libro, con notas para los padres: {url}"
+  }
 }

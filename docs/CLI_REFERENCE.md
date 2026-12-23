@@ -517,6 +517,45 @@ The writing rules live in `prompts/book_metadata_guide.md` (per-user; tracked tw
 
 *Skill equivalent:* `/book-metadata`
 
+### `free_release.py` — the free channels: PDF, GitHub, the site, archive.org
+
+```bash
+python scripts/free_release.py status  --project my-book
+python scripts/free_release.py pdf     --project my-book
+python scripts/free_release.py check   --project my-book
+python scripts/free_release.py github  --project my-book --dry-run
+python scripts/free_release.py site    --project my-book --dry-run
+python scripts/free_release.py archive --project my-book --test
+python scripts/free_release.py verify  --project my-book
+```
+
+Takes a book that `book_metadata.py` finished to the public. Needs
+`requirements-release.txt`, Calibre (`ebook-convert`), the `gh` CLI, and, for archive.org,
+the keys `ia configure` saves in the user's own folder.
+
+- `status`: compares the free EPUB and its PDF with the GitHub release (by SHA-256),
+  `libro.toml` and the archive.org item, and lists what blocks a release: a failed EPUB
+  check, an EPUB older than the last edits (a warning when that file is already the
+  released one), KDP Select, an unchecked PDF, a missing tag list.
+- `pdf`: makes `libre/<site_slug>.pdf` on half-letter pages, and checks that it holds the
+  EPUB's words and pictures and opens on the cover. Archive.org needs a PDF to make its
+  online reader and its searchable text.
+- `check`: validates `.harness/release/release.json` (`subjects`, `edition_note`,
+  `archive_id`) and prints the archive.org item built from the book's own record.
+- `github`: creates `<site_slug>-v<N>` for a new or changed EPUB, or adds the PDF to the
+  current release.
+- `site`: writes `release`, `archivo`, `pdf` and, with `--with-archive`, `archive` in the
+  book's `libro.toml`. Commits stay in the site repo.
+- `archive`: creates or updates the item. Old files are kept under `history/files/`. It
+  refuses an account other than the site's, since every item shows its uploader's email.
+  `--test` makes a throwaway item in `test_collection`.
+- `verify`: reads the item back: our files unaltered, the metadata, and the accents in the
+  text archive.org made. Prints the fields for Open Library's form.
+
+The house settings are the `archive` block of `prompts/publish_defaults.json`.
+
+*Skill equivalent:* `/free-release`
+
 ### `image_pass.py` — redo a book's images
 
 ```bash

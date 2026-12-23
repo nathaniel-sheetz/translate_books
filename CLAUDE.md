@@ -2,7 +2,7 @@
 
 Use the `/browse` skill from gstack for **interactive/QA browsing of the app under development** (clicking through pages, verifying UI, dogfooding a flow). Never use `mcp__claude-in-chrome__*` tools. To read a single fact off a static public page (e.g. a book's title/author from its source URL), use a one-shot `WebFetch` — do **not** launch a browser skill for that.
 
-Available gstack skills: /office-hours, /plan-ceo-review, /plan-eng-review, /plan-design-review, /design-consultation, /design-shotgun, /design-html, /review, /ship, /land-and-deploy, /canary, /benchmark, /browse, /connect-chrome, /qa, /qa-only, /design-review, /setup-browser-cookies, /setup-deploy, /retro, /investigate, /document-release, /codex, /cso, /autoplan, /careful, /freeze, /guard, /unfreeze, /gstack-upgrade, /learn, /judge-review, /image-pass.
+Available gstack skills: /office-hours, /plan-ceo-review, /plan-eng-review, /plan-design-review, /design-consultation, /design-shotgun, /design-html, /review, /ship, /land-and-deploy, /canary, /benchmark, /browse, /connect-chrome, /qa, /qa-only, /design-review, /setup-browser-cookies, /setup-deploy, /retro, /investigate, /document-release, /codex, /cso, /autoplan, /careful, /freeze, /guard, /unfreeze, /gstack-upgrade, /learn, /judge-review, /image-pass, /free-release.
 
 ## Skill routing
 
@@ -33,4 +33,5 @@ Key routing rules:
 - Write a friction log, log what wasted time/tokens in this run → invoke friction-log
 - Put the NBLA into a finished translation, fix the Bible quotes, standardize Scripture references → invoke quotation-pass
 - Draft what a finished book says about itself: epub metadata, title page, copyright page, book description, site page texts, parent notes, «Sobre esta edición», «Sobre este libro», recommended forms; get a book ready for the site → invoke book-metadata (it runs before kdp-publish)
+- Release a book on the free channels: make its PDF, publish it on GitHub and the site, put it on archive.org, publish a new edition → invoke free-release (after book-metadata, before kdp-publish)
 - Publish to KDP, KDP listing, Amazon categories/keywords, Amazon description → invoke kdp-publish (after book-metadata, which writes the book itself)
