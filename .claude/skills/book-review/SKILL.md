@@ -174,7 +174,9 @@ object with a `_schema` block.
    and `effective` (CLI, model, effort; `repo-default` is Claude Opus). **END your
    turn.** On approval run `vote --yes` with the same flags; relay `by_verdict`,
    `new_findings` and any `failed` / `missing` jobs (`vote --yes` again resumes
-   them). `nothing_to_do`: say there is nothing open and skip the findings page.
+   them). `carried` cards came from the board it replaced: a vote over some
+   `--chapters` keeps the rest. `nothing_to_do`: say there is nothing open and skip
+   the findings page.
    Under `flow.findings_vote: auto` it runs without the stop while inside `limits`.
 
 7. **Hand over the review pages.** The user picks on pages, not by typing ids.
@@ -184,7 +186,9 @@ object with a `_schema` block.
      wants).
    - **Findings** (`/book-review/<slug>/findings`): `by_default` (how many start
      on apply, abstain, dismiss) and `new` (what the vote found that the judges
-     did not). Say the floors are uncalibrated, so the abstain band is wide.
+     did not). Say the floors are uncalibrated, so the abstain band is wide, and
+     that the page sets one floor per finding type (editorial, dialogue,
+     address, …) if a band is too big to review.
 
    **END your turn.** If `server_running` is false, ask them to start the
    web UI (`python web_ui/app.py`) instead of handing over a dead link.

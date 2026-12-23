@@ -14,19 +14,29 @@ with a vote pre-selected, so a person mostly confirms and occasionally overrules
 
 ``prepare`` -> ``fanout`` -> ``commit``, the shape of every headless wave:
 
-- :func:`prepare` collects the findings and renders one job per chapter (split by
-  chunk past :data:`MAX_FINDINGS_PER_JOB`) plus a shared preamble, under
+- :func:`prepare` collects the findings and packs their chunks, whole and in book
+  order, into jobs (up to :data:`MAX_FINDINGS_PER_JOB` findings or
+  :data:`MAX_JOB_CHARS` of text) plus a shared preamble, under
   ``.harness/book_review/vote/``. A draft whose job body is unchanged is kept, so
   a re-prepare after a cut-off resumes. No spend.
 - :func:`fanout` runs the jobs as one headless wave on the vote's own pins
   (``vote_headless_cli`` / ``vote_worker_model``, else Claude Opus): the judges
   should not grade their own findings.
 - :func:`commit` validates every vote against the chunk text as it is now and
-  writes ``votes.json``. No spend, and nothing in the book changes.
+  merges it into ``votes.json``: a vote scoped to some chapters keeps the others'
+  cards, a job with no draft keeps the votes its cards already had, and the vote's
+  own findings stay until decided. The file it replaces is kept in
+  ``votes_previous/``. No spend, and nothing in the book changes.
 
-**The floors are uncalibrated.** :data:`APPLY_FLOOR` and :data:`DISMISS_FLOOR`
-were set by hand on 2026-12-20. The board logs every override
-(``findings_board_history.jsonl``); move them only with a replay of those rows.
+**The floors are uncalibrated.** One floor per finding type (the card's
+``judge``: editorial, dialogue, address, dictionary, grammar, and ``harness`` for
+the vote's own findings) decides where a card starts, for apply and dismiss
+alike. :data:`DEFAULT_FLOOR` was set by hand on 2026-12-20 at 0.80 and lowered to
+0.65 on 2026-12-22, when 0.80 left 231 of 498 cards on abstain (58 at 0.65);
+:data:`FLOORS` holds any type whose repo default differs. A book overrides any of
+them on the findings page (``findings_board.json`` ``floors``). The board logs
+every override (``findings_board_history.jsonl``); move the repo defaults only
+with a replay of those rows.
 """
 
 from __future__ import annotations
@@ -34,11 +44,13 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import shutil
+import time
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Optional
 
-from src.book_review import review_dir
+from src.book_review import review_dir, write_json_atomic
 
 COMMAND = "book_review_vote"
 TEMPLATE = "book_review_vote.txt"
@@ -56,10 +68,15 @@ VERDICT_ABSTAIN = "abstain"
 VERDICT_DISMISS = "dismiss"
 VERDICTS = (VERDICT_APPLY, VERDICT_ABSTAIN, VERDICT_DISMISS)
 
-#: Uncalibrated (2026-12-20). A vote at or above its floor starts the card on
-#: that verdict; anything else starts on abstain.
-APPLY_FLOOR = 0.80
-DISMISS_FLOOR = 0.80
+#: Uncalibrated (2026-12-20; lowered from 0.80 on 2026-12-22). An apply or dismiss
+#: vote at or above its type's floor starts the card on that verdict; anything
+#: else starts on abstain.
+DEFAULT_FLOOR = 0.65
+#: Repo defaults for the types whose floor is not :data:`DEFAULT_FLOOR`, keyed on
+#: the card's ``judge``. A book's own floors (set on the findings page) win.
+FLOORS: dict[str, float] = {}
+#: The range a floor may be set in: below 0.5 a vote would outweigh its own doubt.
+FLOOR_MIN, FLOOR_MAX = 0.5, 1.0
 
 MAX_FINDINGS_PER_JOB = 40
 #: Source + translation characters per job (about 15k tokens of text).
@@ -70,6 +87,10 @@ DEFAULT_CONCURRENCY = 5
 BACKGROUND_CAP_S = 7200
 #: Output tokens a vote costs, for the estimate (reason + an occasional wording).
 OUTPUT_TOKENS_PER_CARD = 70
+#: The note on a card no job voted on; it starts on abstain.
+NO_VOTE = "no vote (job missing or skipped this finding)"
+#: Replaced ``votes.json`` files kept in ``votes_previous/``.
+KEEP_PREVIOUS = 10
 
 #: Coded checkers whose surviving findings go on the board.
 CODED = ("dictionary", "grammar")
@@ -114,6 +135,20 @@ def latest_decisions(project_dir: Path) -> dict[str, dict[str, Any]]:
     return out
 
 
+def is_decided(decisions: dict[str, dict[str, Any]], key: str, chunk_id: str) -> bool:
+    """Whether an earlier board applied or dismissed this card.
+
+    Rows written before keys carried their chunk (2026-12-23) match on the key
+    without it, and only for the chunk the row names.
+    """
+    row = decisions.get(key)
+    if row is None and "@" in key:
+        row = decisions.get(key.rsplit("@", 1)[0])
+        if row is not None and row.get("chunk_id") != chunk_id:
+            row = None
+    return (row or {}).get("action") in ("applied", "dismissed")
+
+
 def load_votes(project_dir: Path) -> Optional[dict[str, Any]]:
     try:
         doc = json.loads(votes_path(project_dir).read_text(encoding="utf-8"))
@@ -149,9 +184,8 @@ def resolve_vote_profile(project_dir: Path, *, cli: Optional[str] = None,
     model, model_source = (worker_model or "").strip() or None, "cli"
     if not model:
         pinned_model = str(cfg.get(MODEL_CONFIG_KEY) or "").strip()
-        if pinned_model and (not pinned_cli or pinned_cli == cli_name
-                             or (pinned_cli not in hstate.HEADLESS_CLIS
-                                 and cli_name == DEFAULT_VOTE_CLI)):
+        pinned_on = pinned_cli if pinned_cli in hstate.HEADLESS_CLIS else DEFAULT_VOTE_CLI
+        if pinned_model and pinned_on == cli_name:
             model, model_source = pinned_model, "config"
         elif DEFAULT_VOTE_MODEL.get(cli_name):
             model, model_source = DEFAULT_VOTE_MODEL[cli_name], "repo-default"
@@ -167,10 +201,14 @@ def resolve_vote_profile(project_dir: Path, *, cli: Optional[str] = None,
 
 def card_key(judge: str, *, issue_key: Optional[str] = None, finding_key: Optional[str] = None,
              chunk_id: str = "", status: str = "", excerpt: str = "", suggestion: str = "") -> str:
-    """A key that survives a re-judge where the judge gives one, else a content hash."""
+    """A key that survives a re-judge where the judge gives one, else a content hash.
+
+    The judge's key names a rule and its words, not a place, so the chunk is part
+    of ours: the same words in two chunks are two cards.
+    """
     stable = issue_key or finding_key
     if stable:
-        return f"{judge}:{stable}"
+        return f"{judge}:{stable}@{chunk_id}"
     digest = hashlib.sha1("|".join((judge, chunk_id, status, excerpt, suggestion)).encode("utf-8"))
     return f"{judge}:{digest.hexdigest()[:12]}"
 
@@ -238,7 +276,7 @@ def collect(project_dir: Path, *, chapters: Optional[list[str]] = None) -> tuple
         if key in seen:
             continue
         seen.add(key)
-        if (decided.get(key) or {}).get("action") in ("applied", "dismissed"):
+        if is_decided(decided, key, f.chunk_id):
             skipped["decided"] += 1
             continue
         issue_index = None
@@ -261,12 +299,14 @@ def collect(project_dir: Path, *, chapters: Optional[list[str]] = None) -> tuple
                                            eval_names=CODED, surviving=True)
     skipped["coded_triage_suppressed"] = tskips.get("triage_suppressed", 0)
     skipped["coded_marked"] = tskips.get("dismissed", 0) + tskips.get("ignored", 0)
+    for reason in ("unanchored", "stale_moved", "no_evaluation"):
+        skipped[f"coded_{reason}"] = tskips.get(reason, 0)
     for item in items:
-        key = card_key(item["eval_name"], issue_key=item["issue_key"])
+        key = card_key(item["eval_name"], issue_key=item["issue_key"], chunk_id=item["chunk_id"])
         if key in seen:
             continue
         seen.add(key)
-        if (decided.get(key) or {}).get("action") in ("applied", "dismissed"):
+        if is_decided(decided, key, item["chunk_id"]):
             skipped["decided"] += 1
             continue
         chunk = corpus.chunks.get(item["chunk_id"])
@@ -606,10 +646,12 @@ def fanout(project_dir: Path, *, concurrency: Optional[int] = None, cli: Optiona
 # ── commit ───────────────────────────────────────────────────────────────────
 
 def _confidence(value: Any) -> float:
+    """0.0 for anything outside 0..1 (a percentage, NaN): unreadable is not certain."""
     try:
-        return max(0.0, min(1.0, float(value)))
+        number = float(value)
     except (TypeError, ValueError):
         return 0.0
+    return number if 0.0 <= number <= 1.0 else 0.0
 
 
 def _locate_once(old: str, text: str) -> Optional[int]:
@@ -686,8 +728,89 @@ def _new_card(raw: dict, job: dict, chunks: dict) -> tuple[Optional[dict], Optio
     return card, None
 
 
+def _identity(card: dict) -> tuple[str, str]:
+    """The card across key formats: its key without the chunk, and the chunk."""
+    return card["key"].split("@", 1)[0], card["chunk_id"]
+
+
+def _no_vote() -> dict[str, Any]:
+    return {"verdict": VERDICT_ABSTAIN, "confidence": 0.0, "reason": "", "notes": [NO_VOTE]}
+
+
+def _standing_vote(old: Optional[dict], card: dict, text: str) -> Optional[dict[str, Any]]:
+    """The vote an earlier run gave this card, when it still fits the card and the text."""
+    vote = (old or {}).get("vote") or {}
+    if not vote or NO_VOTE in (vote.get("notes") or []):
+        return None
+    if (old.get("excerpt"), old.get("suggestion")) != (card.get("excerpt"), card.get("suggestion")):
+        return None
+    own = vote.get("own")
+    if own and check_wording(own.get("old"), own.get("new"), text):
+        return None
+    if vote.get("verdict") == VERDICT_APPLY and vote.get("wording") == "judge" and card.get("splice") != "ok":
+        return None
+    return vote
+
+
+def _keep_previous(project_dir: Path) -> None:
+    """Copy the ``votes.json`` about to be replaced into ``votes_previous/``."""
+    path = votes_path(project_dir)
+    if not path.exists():
+        return
+    root = review_dir(project_dir) / "votes_previous"
+    root.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(path, root / f"votes_{time.strftime('%Y%m%dT%H%M%S')}.json")
+    for stray in sorted(root.glob("votes_*.json"))[:-KEEP_PREVIOUS]:
+        stray.unlink(missing_ok=True)
+
+
+def _carried(project_dir: Path, previous: dict[tuple[str, str], dict], fresh: list[dict],
+             scope: Optional[list[str]], text_of) -> list[dict]:
+    """Undecided cards of the board being replaced that this run did not vote on.
+
+    A judge or coded card outside a scoped run's chapters, while its finding is
+    still open; and a finding of the vote's own, anywhere, while its words are
+    still in the text and this run did not report the same words again.
+    """
+    out: list[dict] = []
+    seen = {_identity(c) for c in fresh}
+    decided = latest_decisions(project_dir)
+    outside = [c for c in previous.values() if scope and c["source"] != "harness"
+               and c["chapter_id"] not in scope and _identity(c) not in seen]
+    if outside:
+        still_open = {_identity(c): c for c in collect(project_dir)[0]}
+        for old in outside:
+            card = still_open.get(_identity(old))
+            if card is not None:
+                vote = _standing_vote(old, card, text_of(card["chunk_id"])) or _no_vote()
+                out.append({**card, "job": old.get("job"), "vote": vote})
+
+    def where(card: dict) -> tuple[int, int]:
+        old_words = card["vote"]["own"]["old"]
+        start = text_of(card["chunk_id"]).find(old_words)
+        return start, start + len(old_words)
+
+    reported = [c for c in fresh if c["source"] == "harness"]
+    for card in previous.values():
+        own = (card.get("vote") or {}).get("own") or {}
+        if (card["source"] != "harness" or _identity(card) in seen
+                or is_decided(decided, card["key"], card["chunk_id"])
+                or check_wording(own.get("old"), own.get("new"), text_of(card["chunk_id"]))):
+            continue
+        lo, hi = where(card)
+        if any(c["chunk_id"] == card["chunk_id"] and where(c)[0] < hi and lo < where(c)[1]
+               for c in reported):
+            continue
+        out.append(card)
+    return out
+
+
 def commit(project_dir: Path) -> dict[str, Any]:
-    """Validate the drafts and write ``votes.json``. Nothing in the book changes."""
+    """Validate the drafts and merge them into ``votes.json``. Nothing in the book changes.
+
+    Refuses when no job left a readable draft: a failed wave must not replace a
+    board with one that is all abstain.
+    """
     from src.decisions.wave import load_manifest
     from src.judges.llm_io import JudgeParseError, parse_judge_json
     from src.utils.file_io import load_chunk
@@ -710,10 +833,13 @@ def commit(project_dir: Path) -> dict[str, Any]:
             texts[chunk_id] = (load_chunk(path).translated_text or "") if path.exists() else ""
         return texts[chunk_id]
 
+    previous = {_identity(c): c for c in (load_votes(project_dir) or {}).get("cards") or []
+                if isinstance(c, dict) and c.get("key") and c.get("chunk_id")}
     out_cards: list[dict] = []
     failed: list[dict] = []
     missing: list[str] = []
     rejected_new: list[dict] = []
+    new_keys: set[str] = set()
     unvoted = 0
     for job in manifest["jobs"]:
         job_cards = [cards[k] for k in job["cards"] if k in cards]
@@ -736,13 +862,18 @@ def commit(project_dir: Path) -> dict[str, Any]:
                 if 1 <= n <= len(job_cards) and n not in votes:
                     votes[n] = raw
         for n, card in enumerate(job_cards, start=1):
-            raw = votes.get(n)
+            raw, text = votes.get(n), text_of(card["chunk_id"])
+            # The chapter may have been edited since `prepare` read it.
+            card = {**card, "splice": _splice(card["excerpt"], card["suggestion"], text, card["message"],
+                                              card.get("severity") or "")
+                    if card.get("suggestion") and card.get("excerpt") else "no_suggestion"}
             if raw is None:
-                unvoted += 1
-                vote = {"verdict": VERDICT_ABSTAIN, "confidence": 0.0, "reason": "",
-                        "notes": ["no vote (job missing or skipped this finding)"]}
+                vote = _standing_vote(previous.get(_identity(card)), card, text)
+                if vote is None:
+                    unvoted += 1
+                    vote = _no_vote()
             else:
-                vote = _vote_for(card, raw, text_of(card["chunk_id"]))
+                vote = _vote_for(card, raw, text)
             out_cards.append({**card, "job": job["id"], "vote": vote})
         new_raw = [r for r in data.get("new_findings") or [] if isinstance(r, dict)][:MAX_NEW_FINDINGS]
         chunk_texts = {cid: text_of(cid) for cid in job["chunks"]}
@@ -750,8 +881,15 @@ def commit(project_dir: Path) -> dict[str, Any]:
             card, problem = _new_card(raw, job, chunk_texts)
             if card is None:
                 rejected_new.append({"job": job["id"], "old": raw.get("old"), "problem": problem})
-            else:
+            elif card["key"] not in new_keys:
+                new_keys.add(card["key"])
                 out_cards.append({**card, "job": job["id"]})
+
+    if manifest["jobs"] and len(missing) + len(failed) == len(manifest["jobs"]):
+        return _error("no job left a readable draft; votes.json is unchanged",
+                      failed=failed, missing=missing)
+    carried = _carried(project_dir, previous, out_cards, manifest.get("chapters"), text_of)
+    out_cards += carried
 
     doc = {
         "project": project_dir.name,
@@ -759,13 +897,14 @@ def commit(project_dir: Path) -> dict[str, Any]:
         "prompt_version": manifest.get("prompt_version"),
         "worker_model": manifest.get("worker_model"),
         "cli": manifest.get("cli"),
-        "floors": {"apply": APPLY_FLOOR, "dismiss": DISMISS_FLOOR, "calibrated": False},
+        "floors": {"default": DEFAULT_FLOOR, "by_type": dict(FLOORS), "calibrated": False},
         "cards": out_cards,
         "rejected_new_findings": rejected_new,
         "failed": failed,
         "missing": missing,
     }
-    votes_path(project_dir).write_text(json.dumps(doc, ensure_ascii=False, indent=1), encoding="utf-8")
+    _keep_previous(project_dir)
+    write_json_atomic(votes_path(project_dir), doc, indent=1)
     by_verdict: dict[str, int] = {}
     for c in out_cards:
         by_verdict[c["vote"]["verdict"]] = by_verdict.get(c["vote"]["verdict"], 0) + 1
@@ -773,7 +912,8 @@ def commit(project_dir: Path) -> dict[str, Any]:
         "status": "ok" if not failed and not missing else "partial",
         "cards": len(out_cards),
         "by_verdict": by_verdict,
-        "new_findings": sum(1 for c in out_cards if c["source"] == "harness"),
+        "new_findings": len(new_keys),
+        "carried": len(carried),
         "rejected_new_findings": len(rejected_new),
         "unvoted": unvoted,
         "failed": failed,
@@ -784,13 +924,18 @@ def commit(project_dir: Path) -> dict[str, Any]:
 
 # ── defaults and order ───────────────────────────────────────────────────────
 
-def default_state(vote: dict) -> str:
-    """The state a card starts on: its verdict at or above that verdict's floor, else abstain."""
+def floor_for(judge: Optional[str], overrides: Optional[dict[str, float]] = None) -> float:
+    """The floor a card of this type starts on: the book's own, else the repo's."""
+    if overrides and judge in overrides:
+        return overrides[judge]
+    return FLOORS.get(judge or "", DEFAULT_FLOOR)
+
+
+def default_state(vote: dict, floor: float = DEFAULT_FLOOR) -> str:
+    """The state a card starts on: an apply or dismiss vote at or above the floor, else abstain."""
     verdict, conf = vote.get("verdict"), float(vote.get("confidence") or 0.0)
-    if verdict == VERDICT_APPLY and conf >= APPLY_FLOOR:
-        return VERDICT_APPLY
-    if verdict == VERDICT_DISMISS and conf >= DISMISS_FLOOR:
-        return VERDICT_DISMISS
+    if verdict in (VERDICT_APPLY, VERDICT_DISMISS) and conf >= floor:
+        return verdict
     return VERDICT_ABSTAIN
 
 

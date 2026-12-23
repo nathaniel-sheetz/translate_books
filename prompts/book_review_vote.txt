@@ -1,7 +1,7 @@
 # book review — vote on every finding: apply, abstain or dismiss
-# Version: 1.0
-# Reads one chapter's findings (every judge's, kept, retracted and filtered, plus the
-# coded-checker findings triage left live) against the chapter's English and Spanish,
+# Version: 1.1
+# Reads a few chunks' findings (every judge's, kept, retracted and filtered, plus the
+# coded-checker findings triage left live) against their English and Spanish,
 # and votes on each. Run by scripts/book_review.py vote --yes.
 # Preamble variables: book_context, review_context, dialogue_rules.
 # Body: one job's chunks and numbered findings, rendered by src/book_review/vote.py.
@@ -43,8 +43,8 @@ For each finding, one of:
   rewrite of a whole passage, a question about the author's intent).
 
 `confidence` is 0.0 to 1.0: how likely a careful editor agrees with your vote.
-Be honest: 0.95 means you would be surprised to be overruled. Below about 0.8 the
-board starts the finding on abstain whatever you vote.
+Be honest: 0.95 means you would be surprised to be overruled. A vote with low
+confidence starts the finding on abstain, whatever the verdict.
 
 **Wording.** A finding may carry the judge's `suggestion` and `splice`, which says
 whether it can be applied as written (`ok`) or why not (`excerpt_ambiguous`,

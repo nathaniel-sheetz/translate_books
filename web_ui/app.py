@@ -3138,6 +3138,19 @@ def book_review_approve(project_id):
 # book. Applying stays with `book_review.py findings-apply --yes`.
 # ---------------------------------------------------------------------------
 
+def _findings_board_route(view):
+    """A findings board that cannot be read is an error to show, never an empty board."""
+    @functools.wraps(view)
+    def wrapper(*args, **kwargs):
+        from src.book_review.findings_board import BoardUnreadable
+
+        try:
+            return view(*args, **kwargs)
+        except BoardUnreadable as exc:
+            return jsonify({"error": str(exc)}), 500
+    return wrapper
+
+
 @app.route("/book-review/<project_id>/findings")
 def findings_board_page(project_id):
     """One book's findings: confirm or overrule the vote, read the diffs, approve."""
@@ -3155,6 +3168,7 @@ def findings_board_page(project_id):
 
 
 @app.route("/api/project/<project_id>/book-review/findings", methods=["GET"])
+@_findings_board_route
 def findings_board_state(project_id):
     from src.book_review import findings_board as fboard
 
@@ -3165,9 +3179,11 @@ def findings_board_state(project_id):
 
 
 @app.route("/api/project/<project_id>/book-review/findings/choices", methods=["POST"])
+@_findings_board_route
 def findings_board_choices(project_id):
-    """Save picks (``{choices: {key: {state, wording}}}``) or put cards back on
-    the model's default (``{reset: [keys]}``); the reply is the rebuilt state."""
+    """Save picks (``{choices: {key: {state, wording}}}``), put cards back on
+    the model's default (``{reset: [keys]}``) or set a type's confidence floor
+    (``{floors: {judge: 0.5..1.0 | null}}``); the reply is the rebuilt state."""
     from src.book_review import findings_board as fboard
 
     project_dir, error = _book_review_dir(project_id)
@@ -3176,6 +3192,10 @@ def findings_board_choices(project_id):
     data = request.get_json(silent=True)
     if not isinstance(data, dict):
         return jsonify({"error": "Missing required fields"}), 400
+    if "floors" in data:
+        done = fboard.set_floors(project_dir, data["floors"])
+        if done["status"] != "ok":
+            return jsonify({"error": "; ".join(done["problems"]), "problems": done["problems"]}), 400
     moved: list = []
     if isinstance(data.get("reset"), list):
         fboard.reset(project_dir, [k for k in data["reset"] if isinstance(k, str)])
@@ -3190,20 +3210,27 @@ def findings_board_choices(project_id):
 
 
 @app.route("/api/project/<project_id>/book-review/findings/approve", methods=["POST"])
+@_findings_board_route
 def findings_board_approve(project_id):
-    """Approve the board as it stands, or withdraw it (``{withdraw: true}``)."""
+    """Approve the board the page drew (``{fingerprint}`` from its state; 409 when it
+    has changed since), or withdraw the approval (``{withdraw: true}``)."""
     from src.book_review import findings_board as fboard
 
     project_dir, error = _book_review_dir(project_id)
     if error:
         return error
-    data = request.get_json(silent=True) or {}
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({"error": "Missing required fields"}), 400
     if data.get("withdraw"):
         fboard.unapprove(project_dir)
     else:
-        done = fboard.approve(project_dir)
+        if not isinstance(data.get("fingerprint"), str):
+            return jsonify({"error": "Missing required fields"}), 400
+        done = fboard.approve(project_dir, shown=data["fingerprint"])
         if done["status"] != "ok":
-            return jsonify({"error": "; ".join(done["problems"]), "problems": done["problems"]}), 400
+            return (jsonify({"error": "; ".join(done["problems"]), "problems": done["problems"]}),
+                    409 if done.get("stale") else 400)
     return jsonify(fboard.build(project_dir))
 
 

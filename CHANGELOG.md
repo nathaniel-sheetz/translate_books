@@ -2,6 +2,18 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.94.0.0] - 2026-12-23
+
+### Added
+- **A vote on every open finding.** `book_review.py vote` has a model (Claude Opus unless the book pins another) read each open finding against the English and Spanish and vote apply, abstain or dismiss, with its confidence and, when it has a better one, its own wording. It covers the judges' findings, including the ones a judge withdrew or filtered out, the dictionary and grammar findings triage kept, and up to five defects per job that no finding covered. Subscription only. A vote over some `--chapters` keeps the rest of the board, a failed job keeps the votes its findings had, and the replaced votes are kept in `votes_previous/`.
+- **A findings page** (`/book-review/<id>/findings`). Every finding starts on the vote's suggestion, with the change shown in its sentence. The user confirms or overrules it, picks between the judge's wording and the vote's, and approves the board as a whole. One confidence floor per finding type sets where cards start (0.65 by default, not calibrated). Two edits to the same words can't both be applied, and two side by side that would repeat a word are flagged.
+- **`book_review.py findings-apply`** writes an approved board through the judge-apply path: snapshot, edit, audit row, recombine, realign. It skips an edit that no longer fits and a chunk edited in the reader meanwhile, and finishes a run that was cut off. What the user picked is recorded as their judgement, and an approved suggestion as a machine mark.
+- **Triage is the book review's first wave** (`book_review.py triage`), so the coded checkers' noise is gone before the vote.
+- Config keys `vote_headless_cli`, `vote_worker_model` and `headless_effort_book_review_vote`, and harness defaults for the triage and vote pins and for `flow.findings_vote`.
+
+### Changed
+- **The book review ends on two pages**, the patterns and the findings, each approved on its own.
+
 ## [0.93.0.0] - 2026-12-20
 
 ### Added

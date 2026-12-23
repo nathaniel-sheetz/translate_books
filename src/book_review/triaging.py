@@ -61,8 +61,10 @@ def run(project_dir: Path, *, chapters: Optional[list[str]] = None,
         return {"status": "error", "error": fan["error"], "fanout": fan}
     done = triage.commit(project_dir)
     counts = fan.get("counts") or {}
+    clean = not counts.get("failed") and done.get("status") == "ok"
     return {
-        "status": "ok" if not counts.get("failed") else "partial",
+        "status": "ok" if clean else "partial",
+        **({"error": done["error"]} if done.get("error") else {}),
         "nothing_to_do": False,
         "items": prep.get("items"),
         "jobs": prep.get("jobs"),

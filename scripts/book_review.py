@@ -500,7 +500,8 @@ _VOTE_SCHEMA = {
     "by_status": "plan: kept | retracted | filtered | triage_kept | untriaged",
     "skipped": "findings left off the board and why: marked, decided (an earlier board), "
     "text_changed (the excerpt is gone), coded_triage_suppressed, ...",
-    "jobs": "headless jobs (one per chapter, split past 60 findings)",
+    "jobs": "headless jobs (whole chunks packed in book order, up to 40 findings or 60,000 "
+    "characters of text each)",
     "resumed_drafts": "--estimate: jobs already drafted with an unchanged prompt (will not re-run)",
     "todo_jobs": "--estimate: jobs that will run",
     "projected_tokens": "--estimate: input + per-job baseline + output, for todo_jobs",
@@ -509,6 +510,8 @@ _VOTE_SCHEMA = {
     "effective": "the profile (cli, worker_model, effort) with provenance; repo-default = Claude Opus",
     "by_verdict": "--yes: votes per verdict (before the floors set the board's defaults)",
     "new_findings": "--yes: defects the voting model added that no finding covered",
+    "carried": "--yes: undecided cards kept from the board this one replaced (chapters outside "
+    "--chapters, and the vote's own earlier findings)",
     "failed": "--yes: jobs whose draft did not parse: re-run `vote --yes`",
     "instructions": "next step",
 }
@@ -531,7 +534,10 @@ def _cmd_vote(args: argparse.Namespace) -> int:
         out = fvote.commit(project_dir)
         out["fanout"] = {"counts": fan.get("counts"), "failed": fan.get("failed"),
                          "usage": fan.get("usage")}
-        out["instructions"] = ("Run `findings-board` and give the user its url with the board "
+        out["instructions"] = ("No vote was recorded and the board is as it was. Relay the error and "
+                               "each failed job's reason; `vote --yes` again once it is fixed."
+                               if out.get("status") == "error" else
+                               "Run `findings-board` and give the user its url with the board "
                                "counts; they pick and approve there. `failed`/`missing` jobs: "
                                "`vote --yes` again resumes them.")
     elif args.estimate:
@@ -569,8 +575,12 @@ def _cmd_findings_board(args: argparse.Namespace) -> int:
                        "`vote --yes`"})
     base = args.base_url.rstrip("/")
     url = f"{base}/book-review/{project_dir.name}/findings"
+    try:
+        summary = fboard.summary(project_dir)
+    except fboard.BoardUnreadable as exc:
+        return _print({"status": "error", "error": str(exc)})
     out = {"status": "ok", "project": project_dir.name, "url": url,
-           "server_running": _board_is_served(url), **fboard.summary(project_dir)}
+           "server_running": _board_is_served(url), **summary}
     out["instructions"] = (
         "Give the user url and end the turn: they set apply / abstain / dismiss and approve "
         "on the page. When they come back: approved -> `findings-apply --yes`; otherwise "
@@ -592,13 +602,17 @@ _FINDINGS_APPLY_SCHEMA = {
     "marks_written": "--yes: _feedback.jsonl marks (picked -> resolved / false_positive; "
     "default -> applied / review_dismissed)",
     "skipped": "[{key, reason}]: edits that would not land and were not forced",
-    "chapters_realigned": "--yes: chapters recombined and realigned",
+    "chapters_realigned": "--yes: chapters recombined and realigned, left over from an earlier "
+    "run included; also on an unapproved board, which changes nothing else",
     "instructions": "next step",
 }
 
 
 def _cmd_findings_apply(args: argparse.Namespace) -> int:
-    out = apply_findings(_resolve_project(args.project), yes=args.yes, no_realign=args.no_realign)
+    try:
+        out = apply_findings(_resolve_project(args.project), yes=args.yes, no_realign=args.no_realign)
+    except fboard.BoardUnreadable as exc:
+        return _print({"status": "error", "error": str(exc)})
     if out.get("status") in ("ok", "partial"):
         out["instructions"] = ("Relay applied, dismissed, skipped (with reasons) and the "
                                "chapters realigned. Abstained cards stay on the board.")
@@ -727,7 +741,7 @@ def build_parser() -> argparse.ArgumentParser:
     fa.add_argument("--project", required=True, help="Project id (under projects/) or path")
     fa.add_argument("--yes", action="store_true", help="write the approved board")
     fa.add_argument("--no-realign", action="store_true",
-                    help="skip recombine/realign (the next run finishes them)")
+                    help="skip recombine/realign (the next --yes run finishes them)")
     return parser
 
 

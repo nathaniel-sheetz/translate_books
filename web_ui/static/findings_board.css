@@ -94,6 +94,45 @@
     font-weight: 600;
 }
 
+.fb-floors {
+    margin: 12px 0;
+    padding: 10px 12px;
+    border: 1px solid var(--fb-line);
+    border-radius: 8px;
+}
+
+.fb-floor-rows {
+    display: grid;
+    gap: 6px;
+    margin-top: 6px;
+    font-size: 0.9rem;
+}
+
+.fb-floor-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+}
+
+.fb-floor-label {
+    min-width: 9rem;
+    font-weight: 600;
+}
+
+.fb-floor-select {
+    font: inherit;
+}
+
+.fb-floor-source,
+.fb-floor-counts {
+    color: var(--text-muted, #6b6860);
+}
+
+.fb-floor-counts {
+    margin-left: auto;
+}
+
 .fb-filters {
     display: flex;
     flex-wrap: wrap;

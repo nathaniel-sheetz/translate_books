@@ -22,6 +22,12 @@
 
     var data = null;
     var filter = 'all';
+    /* Saves go out one at a time, so the last reply drawn is the last one saved,
+       and a page load that a save overtook is dropped. */
+    var queue = Promise.resolve();
+    var pending = 0;
+    var issued = 0;
+    var arrived = false;
     var bar = document.getElementById('fb-bar');
     var barCount = document.getElementById('fb-bar-count');
     var barSave = document.getElementById('fb-bar-save');
@@ -109,23 +115,40 @@
     /* --- saving --------------------------------------------------------- */
 
     function send(path, payload) {
+        pending += 1;
+        issued += 1;
+        approveBtn.disabled = true;
         barSave.textContent = S.saving;
+        queue = queue.then(function () { return post(path, payload); });
+        return queue;
+    }
+
+    function post(path, payload) {
         return fetch(API + path, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(payload)
         }).then(function (response) {
-            return response.json().then(function (json) { return { ok: response.ok, json: json }; });
+            return response.json().then(function (json) { return { ok: response.ok, status: response.status, json: json }; });
         }).then(function (reply) {
+            pending -= 1;
             if (!reply.ok) {
+                updateBar();
+                if (reply.status === 409) {
+                    barSave.textContent = S.approve_changed;
+                    load();
+                    return;
+                }
                 barSave.textContent = fill(S.save_failed, { error: reply.json.error || '?' });
                 return;
             }
             var moved = reply.json.moved || [];
             data = reply.json;
             draw();
-            barSave.textContent = moved.length ? fill(S.moved, { keys: moved.length }) : S.saved;
-        }).catch(function (err) {
+            barSave.textContent = moved.length ? fill(S.moved, { count: moved.length }) : S.saved;
+        }, function (err) {
+            pending -= 1;
+            updateBar();
             barSave.textContent = fill(S.save_failed, { error: String(err) });
         });
     }
@@ -254,13 +277,73 @@
             node.appendChild(el('p', 'fb-warn', fill(S.overlaps, { count: card.overlaps_with.length })));
         }
         if (card.moot_by) node.appendChild(el('p', 'fb-warn', fill(S.moot, { id: card.moot_by })));
-        if (card.lands === false) node.appendChild(el('p', 'fb-warn', S.not_landing));
+        if (card.pick_void) node.appendChild(el('p', 'fb-warn', S.pick_void));
+        if (card.already_in) node.appendChild(el('p', 'fb-note', S.already_in));
+        if (card.lands === false) {
+            node.appendChild(el('p', 'fb-warn', card.repeats ? fill(S.repeats, { words: card.repeats }) : S.not_landing));
+        }
 
         var foot = el('div', 'fb-card-foot');
         foot.appendChild(toggle(card));
         foot.appendChild(pickState(card));
         node.appendChild(foot);
         return node;
+    }
+
+    /* One floor per finding type. Moving one moves only the cards of that
+       type still on their default; the reply carries the new bands. */
+    function floorsView(floors) {
+        var box = el('div', 'fb-floors');
+        box.appendChild(el('p', 'fb-meta', S.floors));
+        var table = el('div', 'fb-floor-rows');
+        var byType = floors.by_type || {};
+        var perDefault = (data.counts || {}).by_judge_default || {};
+        Object.keys(byType).sort().forEach(function (judge) {
+            var f = byType[judge];
+            var row = el('div', 'fb-floor-row');
+            var label = el('label', 'fb-floor-label',
+                ((S.judges || {})[judge] || judge) + ' (' + ((data.counts.by_judge || {})[judge] || 0) + ')');
+            var select = el('select', 'fb-floor-select');
+            select.id = 'fb-floor-' + judge;
+            label.htmlFor = select.id;
+            var values = [];
+            var lo = Math.round((floors.min || 0.5) * 100), hi = Math.round((floors.max || 1) * 100);
+            for (var v = lo; v <= hi; v += 5) values.push(v);
+            var current = Math.round(f.floor * 100);
+            if (values.indexOf(current) < 0) { values.push(current); values.sort(function (a, b) { return a - b; }); }
+            values.forEach(function (v) {
+                var opt = el('option', '', v + '%');
+                opt.value = String(v / 100);
+                if (v === current) opt.selected = true;
+                select.appendChild(opt);
+            });
+            select.addEventListener('change', function () {
+                var payload = { floors: {} };
+                payload.floors[judge] = parseFloat(select.value);
+                send('/choices', payload);
+            });
+            row.appendChild(label);
+            row.appendChild(select);
+            row.appendChild(el('span', 'fb-floor-source',
+                f.book ? fill(S.floor_book, { repo: pct(f.repo) }) : S.floor_repo));
+            if (f.book) {
+                var back = el('button', 'fb-link', S.floor_reset);
+                back.type = 'button';
+                back.addEventListener('click', function () {
+                    var payload = { floors: {} };
+                    payload.floors[judge] = null;
+                    send('/choices', payload);
+                });
+                row.appendChild(back);
+            }
+            var c = perDefault[judge] || {};
+            row.appendChild(el('span', 'fb-floor-counts', fill(S.floor_counts, {
+                apply: c.apply || 0, abstain: c.abstain || 0, dismiss: c.dismiss || 0
+            })));
+            table.appendChild(row);
+        });
+        box.appendChild(table);
+        return box;
     }
 
     function updateBar() {
@@ -272,12 +355,12 @@
         var approved = data.approved && !data.approved.stale;
         approveBtn.textContent = approved ? S.withdraw : S.approve;
         approveBtn.classList.toggle('fb-btn-primary', !approved);
-        approveBtn.disabled = !!c.not_landing && !approved;
+        approveBtn.disabled = pending > 0 || (!!c.not_landing && !approved);
     }
 
     approveBtn.addEventListener('click', function () {
         var approved = data && data.approved && !data.approved.stale;
-        send('/approve', approved ? { withdraw: true } : {});
+        send('/approve', approved ? { withdraw: true } : { fingerprint: data.fingerprint });
     });
 
     function draw() {
@@ -290,9 +373,7 @@
         board.appendChild(el('p', 'fb-meta', fill(S.meta, {
             count: data.counts.cards, model: data.worker_model || '?', date: day(data.committed_at)
         })));
-        if (data.floors) {
-            board.appendChild(el('p', 'fb-meta', fill(S.floors, { floor: pct(data.floors.apply) })));
-        }
+        if (data.floors) board.appendChild(floorsView(data.floors));
         if ((data.missing_jobs || []).length || (data.failed_jobs || []).length) {
             var ids = (data.missing_jobs || []).concat((data.failed_jobs || []).map(function (f) { return f.id; }));
             board.appendChild(el('p', 'fb-warn', fill(S.jobs_missing, { list: ids.join(', ') })));
@@ -337,16 +418,27 @@
     }
 
     function load() {
-        fetch(API).then(function (r) { return r.json(); }).then(function (json) {
+        var mine = ++issued;
+        fetch(API).then(function (r) {
+            return r.json().then(function (json) {
+                if (!r.ok) throw new Error(json.error || r.status);
+                return json;
+            });
+        }).then(function (json) {
+            if (mine !== issued) return;
             data = json;
             draw();
-            if (location.hash) {
+            // Only on arrival: coming back to the tab must not jump to the card again.
+            if (location.hash && !arrived) {
                 var target = document.getElementById(decodeURIComponent(location.hash.slice(1)));
                 if (target) target.scrollIntoView({ block: 'center' });
             }
-        }).catch(function () {
+            arrived = true;
+        }).catch(function (err) {
+            if (mine !== issued) return;
             board.innerHTML = '';
-            board.appendChild(el('p', 'fb-status', S.empty));
+            board.appendChild(el('p', 'fb-warn', fill(S.load_failed, { error: err.message || String(err) })));
+            bar.hidden = true;
         });
     }
 

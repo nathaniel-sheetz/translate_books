@@ -8,7 +8,9 @@ edit still lands, and the cards whose edits overlap it.
 The page writes one file, ``findings_board.json``::
 
     {"choices": {card_key: {"state": "apply" | "abstain" | "dismiss",
-                            "wording": "judge" | "harness" | null}},
+                            "wording": "judge" | "harness" | null,
+                            "edit": {"old", "new"}}},     # on an apply
+     "floors": {judge: 0.5..1.0},
      "saved_at": "...",
      "approved": {"fingerprint": "...", "at": "..."} | null}
 
@@ -18,19 +20,33 @@ including one that picks what the model already picked, so "the user said so"
 from "left on the default". The marks the apply writes follow the same split
 (:mod:`src.book_review.findings_apply`).
 
+**A pick to apply holds only for the words it was made on** (``edit``). When a
+re-vote or a re-judge leaves the card without them, the card goes back to its
+default, unsaved, and says so (``pick_void``).
+
 **Two wordings.** A card may carry the judge's suggestion and the model's own
 wording; only one can be applied, so ``wording`` picks it. A card with one
 usable wording has nothing to pick.
 
 **Overlaps.** Two cards whose edits touch the same characters of one chunk
 cannot both be applied. Saving one on apply moves the other off apply (to
-abstain), and the response names it.
+abstain), and the response names it. Two that only sit side by side can both be
+applied unless together they repeat a word ("se fue a" + "a casa"): :func:`land`
+finds that, for the page and for the apply.
 
-Saving different choices drops the approval. ``apply`` runs an approved board
-only while its fingerprint (the votes, the choices, and the text of every chunk
-a card touches) still matches, so what is written is what was approved. Every
+**Floors by type.** Where a card with no saved choice starts is its vote against
+its type's floor (:func:`src.book_review.vote.floor_for`): the book's own from
+``floors`` when the page set one, else the repo's. Moving a floor moves only the
+cards still on their default; a saved pick stays put.
+
+Saving different choices or floors drops the approval. ``apply`` runs an approved board
+only while its fingerprint (the cards and votes, the choices, and the text of every
+chunk a card touches) still matches, so what is written is what was approved. The
+page sends back the fingerprint it drew, and :func:`approve` refuses another. Every
 change is appended to ``findings_board_history.jsonl``: ``{ts, key, before,
-after, default}``, the rows a later calibration of the vote's floors reads.
+after, default, vote}`` (``after`` is null when a card goes back to its default),
+the rows a later calibration of the vote's floors reads, and
+a floor change as ``{ts, floors: {before, after}}``.
 """
 
 from __future__ import annotations
@@ -44,7 +60,7 @@ from pathlib import Path
 from typing import Any, Optional
 from urllib.parse import quote, urlencode
 
-from src.book_review import review_dir
+from src.book_review import review_dir, write_json_atomic
 from src.book_review import vote as fvote
 
 STATES = fvote.VERDICTS
@@ -68,22 +84,37 @@ def _read_json(path: Path) -> Optional[Any]:
         return None
 
 
+class BoardUnreadable(ValueError):
+    """``findings_board.json`` is there but cannot be read: never treat it as empty,
+    or the next save would write that over the user's picks."""
+
+
 def load(project_dir: Path) -> dict[str, Any]:
-    saved = _read_json(board_path(Path(project_dir)))
+    path = board_path(Path(project_dir))
+    saved = _read_json(path)
     if not isinstance(saved, dict):
+        if path.exists():
+            raise BoardUnreadable("findings_board.json cannot be read; repair it or move it "
+                                  "aside (that forgets the picks)")
         saved = {}
     choices = saved.get("choices") if isinstance(saved.get("choices"), dict) else {}
+    floors = saved.get("floors") if isinstance(saved.get("floors"), dict) else {}
     return {
         "choices": {k: v for k, v in choices.items() if isinstance(k, str) and isinstance(v, dict)},
+        "floors": {k: float(v) for k, v in floors.items()
+                   if isinstance(k, str) and _floor_ok(v)},
         "saved_at": saved.get("saved_at"),
         "approved": saved.get("approved") if isinstance(saved.get("approved"), dict) else None,
     }
 
 
+def _floor_ok(value: Any) -> bool:
+    return (isinstance(value, (int, float)) and not isinstance(value, bool)
+            and fvote.FLOOR_MIN <= value <= fvote.FLOOR_MAX)
+
+
 def _write(project_dir: Path, board: dict[str, Any]) -> None:
-    path = board_path(project_dir)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(board, ensure_ascii=False, indent=2), encoding="utf-8")
+    write_json_atomic(board_path(project_dir), board)
 
 
 # ── wordings and choices ─────────────────────────────────────────────────────
@@ -99,17 +130,19 @@ def wordings(card: dict[str, Any]) -> dict[str, dict[str, str]]:
     return out
 
 
-def default_choice(card: dict[str, Any]) -> dict[str, Any]:
+def default_choice(card: dict[str, Any], floors: Optional[dict[str, float]] = None) -> dict[str, Any]:
+    """The choice a card starts on; ``floors`` are the book's own (``load()["floors"]``)."""
     available = wordings(card)
     preferred = (card.get("vote") or {}).get("wording")
     wording = preferred if preferred in available else next(iter(available), None)
-    state = fvote.default_state(card.get("vote") or {})
+    state = fvote.default_state(card.get("vote") or {}, fvote.floor_for(card.get("judge"), floors))
     if state == fvote.VERDICT_APPLY and wording is None:
         state = fvote.VERDICT_ABSTAIN
     return {"state": state, "wording": wording}
 
 
-def clean_choice(card: dict[str, Any], raw: Any) -> tuple[Optional[dict[str, Any]], Optional[str]]:
+def clean_choice(card: dict[str, Any], raw: Any,
+                 floors: Optional[dict[str, float]] = None) -> tuple[Optional[dict[str, Any]], Optional[str]]:
     """A saved choice reduced to what this card can take, or why it cannot be saved."""
     if not isinstance(raw, dict):
         return None, "a choice must be an object"
@@ -118,8 +151,8 @@ def clean_choice(card: dict[str, Any], raw: Any) -> tuple[Optional[dict[str, Any
         return None, f"state must be one of {list(STATES)}"
     available = wordings(card)
     wording = raw.get("wording")
-    if wording not in available:
-        wording = default_choice(card)["wording"]
+    if not isinstance(wording, str) or wording not in available:
+        wording = default_choice(card, floors)["wording"]
     if state == fvote.VERDICT_APPLY and wording is None:
         return None, "nothing to apply: no wording lands; abstain or dismiss it"
     return {"state": state, "wording": wording}, None
@@ -184,6 +217,69 @@ def record_for(texts: Texts, card: dict[str, Any], edit: dict[str, str]) -> Opti
     }
 
 
+def already_in(text: str, edit: dict[str, str]) -> bool:
+    """The edit is made: the new words are in the chunk and the old ones only inside them."""
+    old, new = edit["old"], edit["new"]
+    if not new or new not in text:
+        return False
+    if old in new:
+        return text.count(old) == text.count(new) * new.count(old)
+    return old not in text
+
+
+def _repeated(text: str, records: list[dict[str, Any]]) -> Optional[str]:
+    """Words the edited ``text`` repeats at the edge of an edit, else ``None``.
+
+    ``classify_fix`` clears each edit alone against the unedited text; two edits
+    side by side can still repeat a word between them. ``records`` are in text
+    order with offsets into the unedited text.
+    """
+    from src.judges.fixes import restated_context
+
+    shift = 0
+    for record in records:
+        old, new = record["original_es"], record["corrected_es"]
+        start = record["chunk_offset_start"] + shift
+        shift += len(new) - len(old)
+        if new and text[start:start + len(new)] == new:
+            words = restated_context(text, start, start + len(new), new, baseline=old)
+            if words:
+                return words
+    return None
+
+
+def land(chunk, items: list[tuple[str, dict[str, Any]]]):
+    """Apply ``(card key, record)`` edits to a copy of ``chunk``.
+
+    Returns ``(updated chunk, landed items, {key: words | None})``. The last names
+    the cards left out: with the words that card would repeat beside another
+    edit, or ``None`` when its edit did not land.
+    """
+    from src.corrections_apply import apply_to_chunk
+
+    def attempt(batch):
+        records = [{k: v for k, v in r.items() if k != "card"} for _k, r in batch]
+        updated, _n, applied = apply_to_chunk(chunk.model_copy(deep=True), records)
+        return updated, [batch[i] for i in sorted(applied)]
+
+    ordered = sorted(items, key=lambda item: item[1]["chunk_offset_start"])
+    updated, landed = attempt(ordered)
+    done = {k for k, _r in landed}
+    refused: dict[str, Optional[str]] = {k: None for k, _r in ordered if k not in done}
+    if _repeated(updated.translated_text or "", [r for _k, r in landed]) is None:
+        return updated, landed, refused
+    kept: list[tuple[str, dict[str, Any]]] = []
+    for item in landed:
+        trial, fitted = attempt(kept + [item])
+        words = _repeated(trial.translated_text or "", [r for _k, r in fitted])
+        if words or len(fitted) <= len(kept):
+            refused[item[0]] = words
+        else:
+            kept.append(item)
+    updated, landed = attempt(kept)
+    return updated, landed, refused
+
+
 def edit_context(texts: Texts, card: dict[str, Any], edit: dict[str, str]) -> Optional[dict[str, str]]:
     """``{before, after}`` over a sentence either side of the edit."""
     from src.quotations.board import context_window
@@ -226,15 +322,23 @@ def _open_cards(project_dir: Path, doc: dict[str, Any]) -> list[dict[str, Any]]:
     """The cards not decided by an earlier apply."""
     done = fvote.latest_decisions(project_dir)
     return [c for c in doc.get("cards") or []
-            if (done.get(c["key"]) or {}).get("action") not in ("applied", "dismissed")]
+            if not fvote.is_decided(done, c["key"], c["chunk_id"])]
 
 
-def fingerprint(project_dir: Path, doc: dict[str, Any], choices: dict[str, dict]) -> str:
+def fingerprint(project_dir: Path, doc: dict[str, Any], choices: dict[str, dict],
+                floors: Optional[dict[str, float]] = None) -> str:
+    """The cards, their votes and wordings, the choices, the floor each card starts
+    on, and the text they touch."""
     digest = hashlib.sha256()
     cards = _open_cards(project_dir, doc)
-    digest.update(json.dumps([(c["key"], c.get("vote")) for c in cards], sort_keys=True,
-                             ensure_ascii=False).encode("utf-8"))
+    digest.update(json.dumps([(c["key"], c.get("vote"), c.get("excerpt"), c.get("suggestion"),
+                               c.get("splice")) for c in cards],
+                             sort_keys=True, ensure_ascii=False).encode("utf-8"))
     digest.update(json.dumps(choices, sort_keys=True, ensure_ascii=False).encode("utf-8"))
+    # The floors in force, repo defaults included, so a moved floor (on the page
+    # or in vote.py) that moves a default voids the approval.
+    in_force = {j: fvote.floor_for(j, floors) for j in sorted({c.get("judge") or "" for c in cards})}
+    digest.update(json.dumps(in_force, sort_keys=True).encode("utf-8"))
     texts = Texts(project_dir)
     for chunk_id in sorted({c["chunk_id"] for c in cards}):
         digest.update(chunk_id.encode())
@@ -242,12 +346,35 @@ def fingerprint(project_dir: Path, doc: dict[str, Any], choices: dict[str, dict]
     return digest.hexdigest()[:16]
 
 
-def effective_choices(cards: list[dict[str, Any]], saved: dict[str, dict]) -> dict[str, dict]:
-    out = {}
+def live_picks(cards: list[dict[str, Any]], saved: dict[str, dict],
+               floors: Optional[dict[str, float]] = None) -> dict[str, dict]:
+    """The saved picks that still mean what the user picked, as ``{state, wording}``.
+
+    An apply is matched on the words it was made on: under the other wording's
+    name when they moved there, and not at all when the card no longer has them.
+    """
+    out: dict[str, dict] = {}
     for card in cards:
-        choice, _problem = clean_choice(card, saved[card["key"]]) if card["key"] in saved else (None, None)
-        out[card["key"]] = choice or default_choice(card)
+        raw = saved.get(card["key"])
+        choice = clean_choice(card, raw, floors)[0] if raw is not None else None
+        if choice is None:
+            continue
+        edit = raw.get("edit")
+        if choice["state"] == fvote.VERDICT_APPLY and edit is not None:
+            available = wordings(card)
+            if available.get(choice["wording"]) != edit:
+                same = next((w for w, e in available.items() if e == edit), None)
+                if same is None:
+                    continue
+                choice["wording"] = same
+        out[card["key"]] = choice
     return out
+
+
+def effective_choices(cards: list[dict[str, Any]], saved: dict[str, dict],
+                      floors: Optional[dict[str, float]] = None) -> dict[str, dict]:
+    picks = live_picks(cards, saved, floors)
+    return {c["key"]: picks.get(c["key"]) or default_choice(c, floors) for c in cards}
 
 
 _BOARD_LOCK = threading.RLock()
@@ -274,20 +401,22 @@ def save(project_dir: Path, choices: dict[str, Any]) -> dict[str, Any]:
         return {"status": "error", "problems": ["no votes.json; run `vote --yes` first"]}
     cards = _open_cards(project_dir, doc)
     by_key = {c["key"]: c for c in cards}
+    board = load(project_dir)
     problems = [f"no open card: {k}" for k in choices if k not in by_key][:10]
     cleaned: dict[str, dict] = {}
     for key, raw in choices.items():
         if key not in by_key:
             continue
-        choice, problem = clean_choice(by_key[key], raw)
+        choice, problem = clean_choice(by_key[key], raw, board["floors"])
         if problem:
             problems.append(f"{key}: {problem}")
         else:
+            if choice["state"] == fvote.VERDICT_APPLY:
+                choice["edit"] = chosen_edit(by_key[key], choice)
             cleaned[key] = choice
     if problems:
         return {"status": "error", "problems": problems}
 
-    board = load(project_dir)
     before = dict(board["choices"])
     board["choices"].update(cleaned)
     moved: list[str] = []
@@ -295,7 +424,7 @@ def save(project_dir: Path, choices: dict[str, Any]) -> dict[str, Any]:
     if applying:
         texts = Texts(project_dir)
         clashes = overlaps(texts, cards)
-        in_force = effective_choices(cards, board["choices"])
+        in_force = effective_choices(cards, board["choices"], board["floors"])
         for key in applying:
             for other in clashes.get(key, []):
                 if other in applying:
@@ -316,10 +445,11 @@ def _log(project_dir: Path, by_key: dict, before: dict, board: dict, keys: list[
     rows = []
     for key in dict.fromkeys(keys):
         if board["choices"].get(key) != before.get(key):
+            card = by_key.get(key) or {}
             rows.append({"ts": board["saved_at"], "key": key, "before": before.get(key),
-                         "after": board["choices"][key],
-                         "default": default_choice(by_key[key]),
-                         "vote": {k: (by_key[key].get("vote") or {}).get(k)
+                         "after": board["choices"].get(key),
+                         "default": default_choice(card, board["floors"]) if card else None,
+                         "vote": {k: (card.get("vote") or {}).get(k)
                                   for k in ("verdict", "confidence")}})
     if rows:
         path = history_path(project_dir)
@@ -327,6 +457,38 @@ def _log(project_dir: Path, by_key: dict, before: dict, board: dict, keys: list[
         with path.open("a", encoding="utf-8") as handle:
             for row in rows:
                 handle.write(json.dumps(row, ensure_ascii=False) + "\n")
+
+
+@_locked
+def set_floors(project_dir: Path, floors: dict[str, Any]) -> dict[str, Any]:
+    """Set this book's floor for each type named (``{judge: 0.5..1.0}``); ``None`` goes
+    back to the repo's. A change drops the approval: cards on their default move."""
+    project_dir = Path(project_dir)
+    if not isinstance(floors, dict):
+        return {"status": "error", "problems": ["floors must be an object"]}
+    problems = [f"{judge}: a floor must be a number from {fvote.FLOOR_MIN} to {fvote.FLOOR_MAX}"
+                for judge, value in floors.items()
+                if not isinstance(judge, str) or not judge or (value is not None and not _floor_ok(value))]
+    if problems:
+        return {"status": "error", "problems": problems}
+    board = load(project_dir)
+    before = dict(board["floors"])
+    for judge, value in floors.items():
+        # A value equal to the repo's is no override: the type follows vote.py again.
+        if value is None or round(float(value), 4) == round(fvote.floor_for(judge), 4):
+            board["floors"].pop(judge, None)
+        else:
+            board["floors"][judge] = round(float(value), 4)
+    if board["floors"] != before:
+        board["approved"] = None
+        board["saved_at"] = datetime.now().isoformat(timespec="seconds")
+        _write(project_dir, board)
+        path = history_path(project_dir)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("a", encoding="utf-8") as handle:
+            handle.write(json.dumps({"ts": board["saved_at"],
+                                     "floors": {"before": before, "after": board["floors"]}}) + "\n")
+    return {"status": "ok", "floors": board["floors"]}
 
 
 @_locked
@@ -341,26 +503,36 @@ def reset(project_dir: Path, keys: list[str]) -> dict[str, Any]:
         board["approved"] = None
         board["saved_at"] = datetime.now().isoformat(timespec="seconds")
         _write(project_dir, board)
+        doc = fvote.load_votes(project_dir) or {}
+        _log(project_dir, {c["key"]: c for c in doc.get("cards") or []}, before, board, keys)
     return {"status": "ok"}
 
 
 @_locked
-def approve(project_dir: Path) -> dict[str, Any]:
-    """Approve the board as it stands. The saved picks stay picks; defaults stay defaults."""
+def approve(project_dir: Path, *, shown: Optional[str] = None) -> dict[str, Any]:
+    """Approve the board as it stands. The saved picks stay picks; defaults stay defaults.
+
+    ``shown`` is the fingerprint the page drew (:func:`build`): another one means
+    the user is approving something they have not seen, and is refused (``stale``).
+    """
     project_dir = Path(project_dir)
     doc = fvote.load_votes(project_dir)
     if doc is None:
         return {"status": "error", "problems": ["no votes.json; run `vote --yes` first"]}
     board = load(project_dir)
+    current = fingerprint(project_dir, doc, board["choices"], board["floors"])
+    if shown is not None and shown != current:
+        return {"status": "error", "stale": True,
+                "problems": ["the board changed since this page was drawn; check it and approve again"]}
     cards = _open_cards(project_dir, doc)
-    in_force = effective_choices(cards, board["choices"])
+    in_force = effective_choices(cards, board["choices"], board["floors"])
     clashes = overlaps(Texts(project_dir), cards)
     both = sorted({tuple(sorted((k, o))) for k, others in clashes.items() for o in others
                    if in_force[k]["state"] == in_force[o]["state"] == fvote.VERDICT_APPLY})
     if both:
         return {"status": "error",
                 "problems": [f"{a} and {b} change the same words: apply one" for a, b in both]}
-    board["approved"] = {"fingerprint": fingerprint(project_dir, doc, board["choices"]),
+    board["approved"] = {"fingerprint": current,
                          "at": datetime.now().isoformat(timespec="seconds")}
     _write(project_dir, board)
     return {"status": "ok", "approved": board["approved"]}
@@ -393,10 +565,10 @@ def approved_choices(project_dir: Path) -> tuple[Optional[dict[str, dict]], Opti
     board = load(project_dir)
     if not board["approved"]:
         return None, "the board is not approved; approve it on the page first"
-    if fingerprint(project_dir, doc, board["choices"]) != board["approved"].get("fingerprint"):
-        return None, ("the board changed since it was approved (a re-vote, a pick, or a chapter "
-                      "edited); open the page, check the diffs and approve again")
-    return effective_choices(_open_cards(project_dir, doc), board["choices"]), None
+    if fingerprint(project_dir, doc, board["choices"], board["floors"]) != board["approved"].get("fingerprint"):
+        return None, ("the board changed since it was approved (a re-vote, a pick, a floor, or a "
+                      "chapter edited); open the page, check the diffs and approve again")
+    return effective_choices(_open_cards(project_dir, doc), board["choices"], board["floors"]), None
 
 
 # ── the page's state ─────────────────────────────────────────────────────────
@@ -441,8 +613,6 @@ def band(state: str) -> int:
 
 def build(project_dir: Path) -> dict[str, Any]:
     """Everything the page draws: cards in default-band order, most confident first."""
-    from src.corrections_apply import apply_to_chunk
-
     project_dir = Path(project_dir)
     doc = fvote.load_votes(project_dir)
     if doc is None:
@@ -450,38 +620,45 @@ def build(project_dir: Path) -> dict[str, Any]:
     board = load(project_dir)
     decisions = fvote.latest_decisions(project_dir)
     cards = _open_cards(project_dir, doc)
-    choices = effective_choices(cards, board["choices"])
+    floors = board["floors"]
+    choices = effective_choices(cards, board["choices"], floors)
+    picks = live_picks(cards, board["choices"], floors)
     texts = Texts(project_dir)
     clashes = overlaps(texts, cards)
     moot = _moot_chapters(project_dir)
 
     # The live dry run: every apply pick on in-memory copies, per chunk.
+    # An edit already in the text (an apply cut off before its ledger row) lands:
+    # the apply records it without writing it again.
     per_chunk: dict[str, list[tuple[str, dict]]] = {}
+    made: set[str] = set()
     for card in cards:
         choice = choices[card["key"]]
         edit = chosen_edit(card, choice)
         if choice["state"] == fvote.VERDICT_APPLY and edit:
+            if already_in(texts.text(card["chunk_id"]), edit):
+                made.add(card["key"])
+                continue
             record = record_for(texts, card, edit)
             if record:
                 per_chunk.setdefault(card["chunk_id"], []).append((card["key"], record))
-    lands: set[str] = set()
+    lands: set[str] = set(made)
+    repeats: dict[str, str] = {}
     for chunk_id, items in per_chunk.items():
-        chunk = texts.chunk(chunk_id)
-        if chunk is None:
-            continue
-        _u, _n, applied = apply_to_chunk(chunk.model_copy(deep=True),
-                                         [{k: v for k, v in r.items() if k != "card"} for _k, r in items])
-        lands.update(items[i][0] for i in applied)
+        _updated, landed, refused = land(texts.chunk(chunk_id), items)
+        lands.update(k for k, _r in landed)
+        repeats.update({k: words for k, words in refused.items() if words})
 
     views = []
     counts: dict[str, Any] = {"cards": len(cards), "apply": 0, "abstain": 0, "dismiss": 0,
                               "picked": 0, "confirmed": 0, "not_landing": 0, "new": 0,
-                              "by_judge": {}, "by_default": {"apply": 0, "abstain": 0, "dismiss": 0}}
+                              "by_judge": {}, "by_default": {"apply": 0, "abstain": 0, "dismiss": 0},
+                              "by_judge_default": {}}
     for card in cards:
         key = card["key"]
-        default = default_choice(card)
+        default = default_choice(card, floors)
         choice = choices[key]
-        saved = key in board["choices"]
+        saved = key in picks
         text = texts.text(card["chunk_id"])
         view = {k: card.get(k) for k in (
             "key", "source", "judge", "status", "why", "chunk_id", "chapter_id", "rule",
@@ -502,6 +679,7 @@ def build(project_dir: Path) -> dict[str, Any]:
         view["default"] = default
         view["choice"] = choice
         view["saved"] = saved
+        view["pick_void"] = key in board["choices"] and not saved
         # A pick that applies the other wording is the user's own choice, not a
         # confirmation, even though the state matches the default.
         other_wording = (choice["state"] == fvote.VERDICT_APPLY and len(view["wordings"]) > 1
@@ -511,6 +689,8 @@ def build(project_dir: Path) -> dict[str, Any]:
         view["overlaps_with"] = clashes.get(key, [])
         view["moot_by"] = moot.get(card["chapter_id"])
         view["lands"] = key in lands if choice["state"] == fvote.VERDICT_APPLY else None
+        view["already_in"] = key in made
+        view["repeats"] = repeats.get(key)
         view["reader_url"] = _reader_url(project_dir, card, text)
         views.append(view)
         counts[choice["state"]] += 1
@@ -521,10 +701,13 @@ def build(project_dir: Path) -> dict[str, Any]:
         if view["lands"] is False:
             counts["not_landing"] += 1
         counts["by_judge"][card["judge"]] = counts["by_judge"].get(card["judge"], 0) + 1
+        per = counts["by_judge_default"].setdefault(card["judge"], {"apply": 0, "abstain": 0, "dismiss": 0})
+        per[default["state"]] += 1
 
     views.sort(key=lambda v: (band(v["default"]["state"]), -v["rank"], v["chapter_id"], v["key"]))
     approved = board["approved"]
-    if approved and approved.get("fingerprint") != fingerprint(project_dir, doc, board["choices"]):
+    current = fingerprint(project_dir, doc, board["choices"], floors)
+    if approved and approved.get("fingerprint") != current:
         approved = {**approved, "stale": True}
     done_count = sum(1 for r in decisions.values() if r.get("action") in ("applied", "dismissed"))
     return {
@@ -532,12 +715,22 @@ def build(project_dir: Path) -> dict[str, Any]:
         "project": project_dir.name,
         "worker_model": doc.get("worker_model"),
         "committed_at": doc.get("committed_at"),
-        "floors": doc.get("floors"),
+        # The floors the defaults below were computed with, one per type on the
+        # board, not the ones stored at commit. ``book`` marks the page's own.
+        "floors": {
+            "default": fvote.DEFAULT_FLOOR, "min": fvote.FLOOR_MIN, "max": fvote.FLOOR_MAX,
+            "calibrated": False,
+            "by_type": {judge: {"floor": fvote.floor_for(judge, floors), "repo": fvote.floor_for(judge),
+                                "book": judge in floors}
+                        for judge in sorted(counts["by_judge"])},
+        },
         "cards": views,
         "counts": counts,
         "decided_before": done_count,
         "saved_at": board["saved_at"],
         "approved": approved,
+        # What the page sends back to approve, so it approves what it drew.
+        "fingerprint": current,
         "missing_jobs": doc.get("missing") or [],
         "failed_jobs": doc.get("failed") or [],
     }
@@ -554,6 +747,7 @@ def summary(project_dir: Path) -> dict[str, Any]:
         "counts": {k: state["counts"][k] for k in ("apply", "abstain", "dismiss", "picked",
                                                    "confirmed", "not_landing", "new")},
         "by_default": state["counts"]["by_default"],
+        "floors": {j: f["floor"] for j, f in state["floors"]["by_type"].items()},
         "approved": problem is None,
         "not_approved_because": problem,
     }

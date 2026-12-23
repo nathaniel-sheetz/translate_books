@@ -259,6 +259,10 @@ finding:
   surviving=True)`: a `keep`, a `suppress` under its floor, or no verdict);
 - nothing an earlier board decided (`findings_decisions.jsonl`).
 
+A card's key is the judge's own key plus the chunk, so the same words flagged in
+two chunks are two cards. Ledger rows from before 2026-12-23 carry no chunk in the
+key and are matched on the `chunk_id` beside it.
+
 Each card carries `splice`: whether the finding's own suggestion applies as
 written (`src.judges.fixes.classify_fix`). Jobs pack whole chunks, the English
 and the Spanish, in book order, up to 40 findings or 60k characters. The
@@ -278,11 +282,22 @@ as it is now:
   does not is dropped with a note; one equal to the judge's folds into it;
 - an `apply` with no wording that lands is held on abstain ("needs a hand edit");
 - a new finding must sit exactly once in one of the job's chunks;
-- a finding with no vote (a missing job) starts on abstain.
+- a finding with no vote (a missing job) keeps the vote it had, else starts on
+  abstain.
 
-**Defaults.** A card starts on its verdict when the confidence is at or above
-`APPLY_FLOOR` / `DISMISS_FLOOR` (0.80 each, **uncalibrated**, 2026-12-20), and on
-abstain otherwise. The page sorts on one axis: confident apply (1.0) through
+`commit` merges into the board it replaces. A `--chapters` vote keeps the other
+chapters' open cards with their votes, and the vote's own findings stay until they
+are decided, their words are gone, or a new run reports the same words. When no job
+left a readable draft it refuses and `votes.json` is unchanged. The last ten
+replaced files are in `.harness/book_review/votes_previous/`.
+
+**Defaults.** A card starts on its verdict (apply or dismiss) when the confidence
+is at or above its type's floor, and on abstain otherwise. The type is the card's
+`judge` (editorial, dialogue, address, dictionary, grammar, `harness` for the
+vote's own findings). `vote.floor_for` picks the floor: the book's own, set on the
+findings page (`findings_board.json` `floors`, 0.5–1.0), else `vote.FLOORS` for
+that type, else `vote.DEFAULT_FLOOR` (0.65, **uncalibrated**; 0.80 from 2026-12-20,
+lowered 2026-12-22 when 0.80 left 231 of 498 cards on abstain). The page sorts on one axis: confident apply (1.0) through
 abstain (0.5) to confident dismiss (0.0).
 
 ## The findings page
@@ -293,15 +308,25 @@ wording in a sentence of context either side, and Apply / Abstain / Dismiss.
 
 - A card with no saved choice is on the default (outlined, "suggested"). Any
   click saves (`findings_board.json`), even one equal to the default, and then
-  reads "you confirmed". "Back to suggested" removes the pick.
+  reads "you confirmed". "Back to suggested" removes the pick. An apply is saved
+  with its words: when a re-vote leaves the card without them, the pick no longer
+  counts and the card says so.
 - Two wordings (the judge's and the vote's) get a radio; only the picked one is
   applied.
 - Cards whose possible edits touch the same characters are `overlaps_with` each
   other. Saving one on apply moves the others off apply, and approval refuses two
-  applies that overlap.
+  applies that overlap. Two edits side by side that would together repeat a word
+  ("se fue a" + "a casa") are caught by `land`: the second does not land, and the
+  page names the word.
 - Cards in a chapter a picked `retranslate` covers say so (`moot_by`).
-- Approval is a fingerprint of the votes, the choices and the text of every chunk
-  a card touches; any change voids it. Every change is logged to
+- A panel above the cards sets one confidence floor per type, with how many of
+  that type's cards each band holds. Moving one moves only the cards still on
+  their default (a saved pick stays) and withdraws the approval; "back to
+  default" removes the book's floor. Each change is logged as `{ts, floors}`.
+- Approval is a fingerprint of the votes, the choices, the floor in force for
+  each type (repo defaults included) and the text of every chunk a card touches;
+  any change voids it. The page sends back the fingerprint it drew, so a board that
+  changed under an open page is refused (409) and redrawn. Every change is logged to
   `findings_board_history.jsonl` with the default and the vote beside it, which is
   what a calibration of the floors will read.
 
@@ -310,8 +335,11 @@ wording in a sentence of context either side, and Apply / Abstain / Dismiss.
 `findings-apply --yes` writes an approved board only (`findings_apply.py`, modeled
 on `src/quotations/apply.py`): per chunk snapshot, `apply_to_chunk`, save,
 `archive_applied_records`, evaluation stale-mark; then recombine and realign per
-chapter. An edit that would not land is skipped and reported; an edit already in
-the text is recorded, not written again.
+chapter. An edit that would not land, or would repeat a word beside another, is
+skipped and reported; an edit already in the text is recorded, not written again; a
+chunk edited in the reader after the plan was made is left alone and its cards are
+skipped. Chapters left without their recombine and realign (`--no-realign`, or a
+run cut off) get them on the next `--yes` run, even when it has no approved board.
 
 | Choice | Mark on `_feedback.jsonl` (kept judge and coded findings) | Ledger |
 |---|---|---|

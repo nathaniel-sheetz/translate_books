@@ -590,8 +590,14 @@ STRINGS = {
         "findings_js": {
             "empty": "No votes yet. Run the book review's findings vote first.",
             "meta": "{count} open findings, voted by {model} on {date}.",
-            "floors": "A vote starts a card on apply or dismiss at {floor} confidence or more; "
-                      "below that it starts on abstain. These floors are not calibrated yet.",
+            "floors": "Confidence floor by type: a vote starts a card on apply or dismiss at its "
+                      "type's floor or more; below that it starts on abstain. Moving a floor moves "
+                      "only the cards still on their suggestion, and withdraws the approval. These "
+                      "floors are not calibrated yet.",
+            "floor_repo": "default",
+            "floor_book": "this book's (default {repo})",
+            "floor_reset": "back to default",
+            "floor_counts": "{apply} apply · {abstain} abstain · {dismiss} dismiss",
             "bands": {"apply": "Apply", "abstain": "Abstain", "dismiss": "Dismiss"},
             "band_head": "Suggested: {band} ({count})",
             "states": {"apply": "Apply", "abstain": "Abstain", "dismiss": "Dismiss"},
@@ -615,9 +621,14 @@ STRINGS = {
             "wording_harness": "Vote's wording",
             "no_wording": "No wording applies as written; apply needs a hand edit.",
             "overlaps": "Changes the same words as {count} other card(s); applying this moves them to abstain.",
-            "moved": "Moved to abstain: {keys}",
+            "moved": "Moved to abstain: {count}",
             "moot": "Its chapter is picked for re-translation ({id}).",
             "not_landing": "This edit would not land on the current text.",
+            "repeats": "Beside another edit you are applying, this would repeat “{words}”. Abstain on one of them.",
+            "already_in": "This edit is already in the text; approving records it.",
+            "pick_void": "The wording you picked is gone, so this card is back on its suggestion. Pick again.",
+            "load_failed": "The board did not load: {error}",
+            "approve_changed": "Not approved: the board changed since this page was drawn. Check it and approve again.",
             "in_reader": "Open in the reader",
             "notes": "Note: {notes}",
             "filter_label": "Show",
@@ -1711,8 +1722,14 @@ STRINGS = {
         "findings_js": {
             "empty": "Aún no hay votos. Ejecuta primero el voto de hallazgos de la revisión.",
             "meta": "{count} hallazgos abiertos, votados por {model} el {date}.",
-            "floors": "Un voto marca aplicar o descartar desde {floor} de confianza; por debajo "
-                      "empieza en abstenerse. Estos umbrales aún no están calibrados.",
+            "floors": "Umbral de confianza por tipo: un voto marca aplicar o descartar desde el "
+                      "umbral de su tipo; por debajo empieza en abstenerse. Mover un umbral mueve "
+                      "solo las tarjetas que siguen en lo sugerido y retira la aprobación. Estos "
+                      "umbrales aún no están calibrados.",
+            "floor_repo": "predeterminado",
+            "floor_book": "de este libro (predeterminado {repo})",
+            "floor_reset": "volver al predeterminado",
+            "floor_counts": "{apply} aplicar · {abstain} abstenerse · {dismiss} descartar",
             "bands": {"apply": "Aplicar", "abstain": "Abstenerse", "dismiss": "Descartar"},
             "band_head": "Sugerido: {band} ({count})",
             "states": {"apply": "Aplicar", "abstain": "Abstenerse", "dismiss": "Descartar"},
@@ -1736,9 +1753,14 @@ STRINGS = {
             "wording_harness": "Redacción del voto",
             "no_wording": "Ninguna redacción se aplica tal cual; aplicar requiere editar a mano.",
             "overlaps": "Cambia las mismas palabras que {count} tarjeta(s); aplicar esta las pasa a abstenerse.",
-            "moved": "Pasadas a abstenerse: {keys}",
+            "moved": "Pasadas a abstenerse: {count}",
             "moot": "Su capítulo está elegido para retraducir ({id}).",
             "not_landing": "Este cambio no cabría en el texto actual.",
+            "repeats": "Junto a otro cambio que vas a aplicar, este repetiría «{words}». Abstente en uno de los dos.",
+            "already_in": "Este cambio ya está en el texto; al aprobar queda registrado.",
+            "pick_void": "La redacción que elegiste ya no está, así que la tarjeta volvió a lo sugerido. Elige otra vez.",
+            "load_failed": "El tablero no cargó: {error}",
+            "approve_changed": "No se aprobó: el tablero cambió desde que se dibujó esta página. Revísalo y apruébalo otra vez.",
             "in_reader": "Abrir en el lector",
             "notes": "Nota: {notes}",
             "filter_label": "Mostrar",
