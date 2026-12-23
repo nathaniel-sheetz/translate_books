@@ -54,7 +54,14 @@ HUMAN_FEEDBACK_TYPES = frozenset(
 #: and counting it as ``resolved`` would feed unreviewed labels into the triage
 #: floor and per-rule precision. Every replay script whitelists
 #: ``resolved``/``false_positive``, so this label is invisible to them.
-MACHINE_FEEDBACK_TYPES = frozenset({"applied"})
+#:
+#: ``review_dismissed``: the book review's findings board dismissed this finding
+#: on the model's pre-selected vote, which the user approved with the board but
+#: did not pick themselves. It hides the finding like any mark and, like
+#: ``applied``, is not a precision label: the replay scripts must never read a
+#: model's vote as a person's. A dismissal the user *picked* on the board is a
+#: plain ``false_positive``.
+MACHINE_FEEDBACK_TYPES = frozenset({"applied", "review_dismissed"})
 
 _ALLOWED_FEEDBACK_TYPES = HUMAN_FEEDBACK_TYPES | MACHINE_FEEDBACK_TYPES
 
@@ -63,12 +70,14 @@ _ALLOWED_FEEDBACK_TYPES = HUMAN_FEEDBACK_TYPES | MACHINE_FEEDBACK_TYPES
 #: ``resolved`` and ``applied`` say the text was changed to fix it, so a finding
 #: still standing after a later edit is one the fix did not reach, and showing
 #: it again is the point.
-CARRIED_FEEDBACK_TYPES = frozenset({"false_positive", "bad_message", "missing_context_gap"})
+CARRIED_FEEDBACK_TYPES = frozenset(
+    {"false_positive", "bad_message", "missing_context_gap", "review_dismissed"}
+)
 
 #: Where a ``resolved`` mark came from when the reader's Apply or Edit button
 #: wrote it on a Save. Still a human label — one finding, ruled on by a person —
 #: so it scores as ``resolved`` everywhere; this only says which button.
-RESOLVED_VIA = frozenset({"reader_apply", "reader_edit"})
+RESOLVED_VIA = frozenset({"reader_apply", "reader_edit", "book_review_board"})
 
 #: What became of the judge's suggestion on that Save. ``verbatim``: the
 #: previewed swap went in untouched. ``edited``: Apply, with the text changed
@@ -144,6 +153,7 @@ def triage_floor_for(model: Optional[str], effort: Optional[str] = None) -> floa
 FEEDBACK_STATUSES: dict[str, str] = {
     "resolved": "fixed",
     "applied": "applied",
+    "review_dismissed": "not_a_problem",
     "false_positive": "not_a_problem",
     "bad_message": "bad_message",
     "missing_context_gap": "missing_context_gap",

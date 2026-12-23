@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="{{ lang | default('en') }}">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{{ t.findings_title }} — {{ project_title }}</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='reader.css') }}?v=7">
+    <link rel="stylesheet" href="{{ url_for('static', filename='findings_board.css') }}?v=2">
+</head>
+<body>
+<script>(function(){var t=localStorage.getItem('reader_theme');if(t)document.documentElement.dataset.theme=t;})()</script>
+
+{#- The shell only. findings_board.js draws the cards from
+    /api/project/<id>/book-review/findings and redraws from every save's reply.
+    The script's words ride in one data attribute, as on the patterns page. -#}
+<div class="nav-page fb-page">
+    <div class="nav-header">
+        <h1>{{ t.findings_title }}</h1>
+        <div class="nav-header-actions">
+            <nav class="fb-tabs" aria-label="{{ t.bookreview_title }}">
+                <a href="/book-review/{{ project_id }}">{{ t.patterns_link }}</a>
+                <a href="/book-review/{{ project_id }}/findings" aria-current="page">{{ t.findings_link }}</a>
+            </nav>
+            <a class="btn-new-project" href="/read/{{ project_id }}">{{ project_title }}</a>
+        </div>
+    </div>
+
+    <p class="fb-subtitle">{{ t.findings_subtitle }}</p>
+
+    {#- Single-quoted, because `tojson` escapes `'` but not `"`. -#}
+    <div class="fb-board" id="fb-board"
+         data-project="{{ project_id }}"
+         data-strings='{{ t.findings_js | tojson }}'>
+        <p class="fb-status">{{ t.bookreview_loading }}</p>
+    </div>
+</div>
+
+<div class="fb-bar" id="fb-bar" hidden>
+    <span class="fb-bar-count" id="fb-bar-count"></span>
+    <span class="fb-bar-save" id="fb-bar-save" aria-live="polite"></span>
+    <button type="button" class="fb-btn fb-btn-primary" id="fb-approve"></button>
+</div>
+
+<script src="{{ url_for('static', filename='findings_board.js') }}?v=2"></script>
+</body>
+</html>

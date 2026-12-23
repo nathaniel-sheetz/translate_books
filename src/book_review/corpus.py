@@ -93,6 +93,9 @@ class Finding:
     expected_form: Optional[str] = None
     #: The judge prompt's version (hash) this finding was produced under.
     prompt_version: Optional[str] = None
+    #: The issue as the judge stored it (pass 2's ``reason``, pass 1's
+    #: ``drop_reason`` and ``confidence`` live only here). Read-only.
+    raw: Optional[dict[str, Any]] = None
 
     def text(self) -> str:
         """Message, excerpt and suggestion joined, for term matching."""
@@ -320,6 +323,7 @@ def _normalize_issue(
         suggestion=str(issue.get("suggestion") or ""),
         issue_key=key,
         executed_at=executed_at,
+        raw=issue,
     )
     if judge == "address":
         finding.pair = _pair_of(message)

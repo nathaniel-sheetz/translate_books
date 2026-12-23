@@ -3132,6 +3132,109 @@ def book_review_approve(project_id):
 
 
 # ---------------------------------------------------------------------------
+# Findings board (/book-review/<id>/findings): every open finding with the
+# findings vote's apply / abstain / dismiss pre-selected. State, picks and
+# approval belong to src.book_review.findings_board; nothing here edits the
+# book. Applying stays with `book_review.py findings-apply --yes`.
+# ---------------------------------------------------------------------------
+
+def _findings_board_route(view):
+    """A findings board that cannot be read is an error to show, never an empty board."""
+    @functools.wraps(view)
+    def wrapper(*args, **kwargs):
+        from src.book_review.findings_board import BoardUnreadable
+
+        try:
+            return view(*args, **kwargs)
+        except BoardUnreadable as exc:
+            return jsonify({"error": str(exc)}), 500
+    return wrapper
+
+
+@app.route("/book-review/<project_id>/findings")
+def findings_board_page(project_id):
+    """One book's findings: confirm or overrule the vote, read the diffs, approve."""
+    if not _safe_id(project_id):
+        return "Bad request", 400
+    if not _resolve_project_dir(project_id).exists():
+        return "Project not found", 404
+    return render_template(
+        "findings_board.html",
+        t=_reader_strings(),
+        lang=_get_ui_lang(),
+        project_id=project_id,
+        project_title=_project_title(project_id),
+    )
+
+
+@app.route("/api/project/<project_id>/book-review/findings", methods=["GET"])
+@_findings_board_route
+def findings_board_state(project_id):
+    from src.book_review import findings_board as fboard
+
+    project_dir, error = _book_review_dir(project_id)
+    if error:
+        return error
+    return jsonify(fboard.build(project_dir))
+
+
+@app.route("/api/project/<project_id>/book-review/findings/choices", methods=["POST"])
+@_findings_board_route
+def findings_board_choices(project_id):
+    """Save picks (``{choices: {key: {state, wording}}}``), put cards back on
+    the model's default (``{reset: [keys]}``) or set a type's confidence floor
+    (``{floors: {judge: 0.5..1.0 | null}}``); the reply is the rebuilt state."""
+    from src.book_review import findings_board as fboard
+
+    project_dir, error = _book_review_dir(project_id)
+    if error:
+        return error
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({"error": "Missing required fields"}), 400
+    if "floors" in data:
+        done = fboard.set_floors(project_dir, data["floors"])
+        if done["status"] != "ok":
+            return jsonify({"error": "; ".join(done["problems"]), "problems": done["problems"]}), 400
+    moved: list = []
+    if isinstance(data.get("reset"), list):
+        fboard.reset(project_dir, [k for k in data["reset"] if isinstance(k, str)])
+    if isinstance(data.get("choices"), dict) and data["choices"]:
+        saved = fboard.save(project_dir, data["choices"])
+        if saved["status"] != "ok":
+            return jsonify({"error": "; ".join(saved["problems"]), "problems": saved["problems"]}), 400
+        moved = saved.get("moved") or []
+    state = fboard.build(project_dir)
+    state["moved"] = moved
+    return jsonify(state)
+
+
+@app.route("/api/project/<project_id>/book-review/findings/approve", methods=["POST"])
+@_findings_board_route
+def findings_board_approve(project_id):
+    """Approve the board the page drew (``{fingerprint}`` from its state; 409 when it
+    has changed since), or withdraw the approval (``{withdraw: true}``)."""
+    from src.book_review import findings_board as fboard
+
+    project_dir, error = _book_review_dir(project_id)
+    if error:
+        return error
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({"error": "Missing required fields"}), 400
+    if data.get("withdraw"):
+        fboard.unapprove(project_dir)
+    else:
+        if not isinstance(data.get("fingerprint"), str):
+            return jsonify({"error": "Missing required fields"}), 400
+        done = fboard.approve(project_dir, shown=data["fingerprint"])
+        if done["status"] != "ok":
+            return (jsonify({"error": "; ".join(done["problems"]), "problems": done["problems"]}),
+                    409 if done.get("stale") else 400)
+    return jsonify(fboard.build(project_dir))
+
+
+# ---------------------------------------------------------------------------
 # Figures (src.figures): pictures with captions added to a book after its text.
 # Their cards live in the image board's "Pictures from scans" workspace; these
 # routes are what the cards call. They edit only figures.json: the Spanish

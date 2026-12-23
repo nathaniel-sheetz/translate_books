@@ -89,8 +89,16 @@ def collect_chapter(
     *,
     eval_names: tuple[str, ...] = TRIAGE_EVAL_NAMES,
     skips: Optional[dict[str, int]] = None,
+    surviving: bool = False,
 ) -> list[dict[str, Any]]:
     """Every triage-worthy finding in one chapter, each with its sentence.
+
+    ``surviving`` asks the other question, for the book review's findings
+    board: not "which findings still need a verdict" but "which findings did
+    triage leave live". A finding a standing verdict hides is skipped
+    (``triage_suppressed``); one with a ``keep``, a ``suppress`` under its
+    floor, or no verdict yet is returned with that record as ``triage``
+    (``None`` when untriaged). Human marks and ignored terms skip it either way.
 
     Each item carries what the model is asked to judge and what ``commit`` needs
     to write a verdict back:
@@ -124,6 +132,7 @@ def collect_chapter(
         load_chunk_evaluation,
         load_project_ignored_terms,
         row_containing_offset,
+        triage_hides,
         triage_mark,
     )
 
@@ -236,7 +245,13 @@ def collect_chapter(
             # Any standing verdict counts, `keep` included: re-asking a question
             # already answered spends tokens to learn nothing. A re-run that
             # *should* re-ask clears the sidecar first.
-            if triage_mark(tr_by_key, eval_name, ni):
+            verdict = triage_mark(tr_by_key, eval_name, ni)
+            if surviving:
+                if triage_hides(verdict):
+                    tally["triage_suppressed"] = tally.get("triage_suppressed", 0) + 1
+                    ruled.add(item_id)
+                    continue
+            elif verdict:
                 tally["already_triaged"] += 1
                 ruled.add(item_id)
                 continue
@@ -266,6 +281,12 @@ def collect_chapter(
                 "sentences": [row["text_in_chunk"]],
                 "occurrences": 1,
             }
+            if surviving:
+                by_id[item_id]["char_start"] = char_start
+                by_id[item_id]["triage"] = (
+                    {k: verdict.get(k) for k in ("verdict", "confidence", "reason", "model")}
+                    if verdict else None
+                )
 
         # Deliberately after the loop: a later occurrence of the same word may
         # anchor where an earlier one could not, so the skip is only real for an
@@ -284,6 +305,7 @@ def collect_book(
     *,
     chapters: Optional[list[str]] = None,
     eval_names: tuple[str, ...] = TRIAGE_EVAL_NAMES,
+    surviving: bool = False,
 ) -> tuple[list[dict[str, Any]], dict[str, int]]:
     """Every triage-worthy finding in a book, and why the rest were passed over.
 
@@ -296,7 +318,8 @@ def collect_book(
     items: list[dict[str, Any]] = []
     for chapter in wanted:
         items.extend(
-            collect_chapter(project_dir, chapter, eval_names=eval_names, skips=skips)
+            collect_chapter(project_dir, chapter, eval_names=eval_names, skips=skips,
+                            surviving=surviving)
         )
     return items, skips
 

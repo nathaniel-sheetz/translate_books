@@ -12,7 +12,9 @@ with the findings behind each.
 
 Each subcommand prints one JSON object with a ``_schema`` block:
 
-    status    coverage, owed chapters, last review   (no spend, no writes)
+    status    coverage, owed chapters, triage owed, last review   (no spend, no writes)
+    triage    the coded-checker triage pass, run first: --estimate (no writes),
+              --yes prepare -> fanout -> commit on its pinned CLI/model (subscription)
     judge     run every judge over the chapters that owe it, then editorial
               pass 2: --estimate prepares and projects tokens (no spawns),
               --yes runs the headless wave (subscription)
@@ -27,6 +29,13 @@ Each subcommand prints one JSON object with a ``_schema`` block:
     apply     apply picked recommendations: --from-board (what the user approved on
               the page) or --select R-1a2b3c[,R-4d5e6f.2]; a dry run with diffs
               unless --yes                                             (no spend)
+    vote      the findings vote: a model votes apply / abstain / dismiss on every
+              open finding (judges' kept, retracted and filtered; coded findings
+              triage kept) and adds what it saw: --estimate prepares (no spawns),
+              --yes runs the wave and commits votes.json (subscription)
+    findings-board   where the findings page is, and what is picked and approved
+    findings-apply   apply the approved findings board through the judge-apply
+              path: a dry run unless --yes                            (no spend)
     skip      mark the current translations reviewed without reviewing them,
               so the harness stops routing here until new chunks land
 
@@ -35,8 +44,8 @@ Each subcommand prints one JSON object with a ``_schema`` block:
     python scripts/book_review.py judge   --project pollyanna --yes --concurrency 10
     python scripts/book_review.py signals --project pollyanna
 
-Only `apply --yes` edits the book (glossary, style guide, address map); nothing
-deletes a finding.
+Only `apply --yes` (glossary, style guide, address map) and `findings-apply --yes`
+(the prose, from the approved findings board) edit the book; nothing deletes a finding.
 """
 
 from __future__ import annotations
@@ -60,6 +69,10 @@ warnings.filterwarnings("ignore", message=r".*doesn't match a supported version.
 from src.book_review import judging, progress, review_dir  # noqa: E402
 from src.book_review import board as review_board  # noqa: E402
 from src.book_review import synthesize  # noqa: E402
+from src.book_review import triaging  # noqa: E402
+from src.book_review import vote as fvote  # noqa: E402
+from src.book_review import findings_board as fboard  # noqa: E402
+from src.book_review.findings_apply import apply as apply_findings  # noqa: E402
 from src.book_review.revise import revise as revise_recommendation  # noqa: E402
 from src.book_review.apply import apply as apply_selection  # noqa: E402
 from src.book_review.corpus import load_book  # noqa: E402
@@ -74,6 +87,9 @@ _STATUS_SCHEMA = {
     "coverage": "{address_map, judges: {<judge>: {state, owed, done, last_run}}, "
     "unverified_editorial_chunks}: what has not been judged yet",
     "last_signals": "{path, generated_at} of the last signals.json, or null",
+    "triage": "{triageable, jobs}: coded-checker findings triage still owes a verdict "
+    "(0 = nothing to triage)",
+    "votes": "{committed_at, cards} of the last findings vote, or null",
     "instructions": "next step",
 }
 
@@ -186,12 +202,18 @@ def _cmd_status(args: argparse.Namespace) -> int:
     counts: dict[str, int] = {}
     for f in corpus.findings:
         counts[f.judge] = counts.get(f.judge, 0) + 1
+    tri = triaging.estimate(project_dir, check_cli=False)
+    votes = fvote.load_votes(project_dir)
     return _print({
         "status": "ok",
         "project": project_dir.name,
         "findings_by_judge": counts,
         "coverage": coverage(corpus),
         "last_signals": last,
+        "triage": {"triageable": tri.get("triageable"), "jobs": tri.get("jobs")}
+        if tri.get("status") == "ok" else {"error": tri.get("error")},
+        "votes": {"committed_at": votes.get("committed_at"), "cards": len(votes.get("cards") or [])}
+        if votes else None,
         "instructions": "Run `signals` to write the coded report (free, no model).",
         "_schema": _STATUS_SCHEMA,
     })
@@ -432,6 +454,172 @@ def _cmd_revise(args: argparse.Namespace) -> int:
     return _print(out)
 
 
+_TRIAGE_SCHEMA = {
+    "status": "'ok' | 'partial' (some jobs failed) | 'error'",
+    "triageable": "--estimate: findings a wave would send",
+    "jobs": "headless jobs those findings batch into",
+    "by_eval": "--estimate: findings per checker (dictionary, grammar)",
+    "effective": "the profile the wave runs under; cli_source 'repo-default' is the calibrated pair",
+    "model_source": "which rung pinned the model: cli | config (triage_worker_model) | repo-default",
+    "calibrated": "--estimate: true when model and effort are the ones the floor was swept on",
+    "floor": "--estimate: confidence at or above which a suppress hides a finding",
+    "preflight_error": "--estimate: why the CLI cannot start here, or null: stop and relay it",
+    "nothing_to_do": "true when every coded finding already has a verdict (not an error)",
+    "suppressed": "--yes: findings this wave hid; kept: findings it left live",
+    "report_path": "--yes: the triage report",
+    "instructions": "next step",
+}
+
+
+def _parse_chapters(raw):
+    return [c.strip() for c in raw.split(",") if c.strip()] if raw else None
+
+
+def _cmd_triage(args: argparse.Namespace) -> int:
+    project_dir = _resolve_project(args.project)
+    chapters = _parse_chapters(args.chapters)
+    if args.yes:
+        out = triaging.run(project_dir, chapters=chapters, concurrency=args.concurrency)
+        out["instructions"] = "Run the judge sweep next (`judge --estimate` was in the same consent)."
+    else:
+        out = triaging.estimate(project_dir, chapters=chapters)
+        out["instructions"] = (
+            "Put triage's line (triageable, jobs, model + model_source, CLI, floor, calibrated) "
+            "above the judge estimate in one consent block. preflight_error set: relay it and "
+            "stop. nothing_to_do: say so and skip `triage --yes`."
+        )
+    out["project"] = project_dir.name
+    out["_schema"] = _TRIAGE_SCHEMA
+    return _print(out)
+
+
+_VOTE_SCHEMA = {
+    "status": "'ok' | 'partial' | 'needs_confirm' | 'error'",
+    "cards": "findings the vote covers (plan/estimate), or cards written (--yes)",
+    "by_judge": "plan: cards per judge or checker",
+    "by_status": "plan: kept | retracted | filtered | triage_kept | untriaged",
+    "skipped": "findings left off the board and why: marked, decided (an earlier board), "
+    "text_changed (the excerpt is gone), coded_triage_suppressed, ...",
+    "jobs": "headless jobs (whole chunks packed in book order, up to 40 findings or 60,000 "
+    "characters of text each)",
+    "resumed_drafts": "--estimate: jobs already drafted with an unchanged prompt (will not re-run)",
+    "todo_jobs": "--estimate: jobs that will run",
+    "projected_tokens": "--estimate: input + per-job baseline + output, for todo_jobs",
+    "wall": "--estimate: {total_s, median_job_s, p90_job_s, fits_background_cap} from logged "
+    "vote jobs, or null with no history",
+    "effective": "the profile (cli, worker_model, effort) with provenance; repo-default = Claude Opus",
+    "by_verdict": "--yes: votes per verdict (before the floors set the board's defaults)",
+    "new_findings": "--yes: defects the voting model added that no finding covered",
+    "carried": "--yes: undecided cards kept from the board this one replaced (chapters outside "
+    "--chapters, and the vote's own earlier findings)",
+    "failed": "--yes: jobs whose draft did not parse: re-run `vote --yes`",
+    "instructions": "next step",
+}
+
+
+def _cmd_vote(args: argparse.Namespace) -> int:
+    project_dir = _resolve_project(args.project)
+    chapters = _parse_chapters(args.chapters)
+    profile = dict(cli=args.cli, worker_model=args.worker_model, effort=args.effort)
+    if args.yes:
+        prep = fvote.prepare(project_dir, chapters=chapters, **profile)
+        if prep.get("status") == "error" or prep.get("nothing_to_do"):
+            prep["project"] = project_dir.name
+            prep["_schema"] = _VOTE_SCHEMA
+            return _print(prep)
+        fan = fvote.fanout(project_dir, concurrency=args.concurrency, cli=args.cli,
+                           job_timeout=args.job_timeout)
+        if fan.get("error") and not fan.get("wrote"):
+            return _print({"status": "error", "error": fan["error"], "fanout": fan})
+        out = fvote.commit(project_dir)
+        out["fanout"] = {"counts": fan.get("counts"), "failed": fan.get("failed"),
+                         "usage": fan.get("usage")}
+        out["instructions"] = ("No vote was recorded and the board is as it was. Relay the error and "
+                               "each failed job's reason; `vote --yes` again once it is fixed."
+                               if out.get("status") == "error" else
+                               "Run `findings-board` and give the user its url with the board "
+                               "counts; they pick and approve there. `failed`/`missing` jobs: "
+                               "`vote --yes` again resumes them.")
+    elif args.estimate:
+        out = fvote.estimate(project_dir, chapters=chapters, concurrency=args.concurrency, **profile)
+        out["instructions"] = ("Relay cards (by status), todo_jobs, projected_tokens, wall and "
+                               "effective as one consent block and stop; on approval run "
+                               "`vote --yes` with the same flags.")
+    else:
+        out = {"status": "needs_confirm", **fvote.plan(project_dir, chapters=chapters),
+               "instructions": "Run with --estimate for the token projection, then --yes."}
+    out["project"] = project_dir.name
+    out["_schema"] = _VOTE_SCHEMA
+    return _print(out)
+
+
+_FINDINGS_BOARD_SCHEMA = {
+    "status": "'ok' | 'error'",
+    "url": "the findings page: give it to the user",
+    "server_running": "false when the web UI did not answer at --base-url",
+    "cards": "open cards on the board",
+    "counts": "{apply, abstain, dismiss}: the choices in force; picked: cards the user "
+    "clicked; confirmed: picks equal to the model's default; not_landing: apply picks whose "
+    "edit would not land; new: findings the vote added",
+    "by_default": "the model's defaults, before any pick",
+    "approved": "true when the board is approved and still matches the text",
+    "not_approved_because": "why there is nothing to apply yet",
+    "instructions": "next step",
+}
+
+
+def _cmd_findings_board(args: argparse.Namespace) -> int:
+    project_dir = _resolve_project(args.project)
+    if fvote.load_votes(project_dir) is None:
+        return _print({"status": "error", "error": "no votes yet: run `vote --estimate`, then "
+                       "`vote --yes`"})
+    base = args.base_url.rstrip("/")
+    url = f"{base}/book-review/{project_dir.name}/findings"
+    try:
+        summary = fboard.summary(project_dir)
+    except fboard.BoardUnreadable as exc:
+        return _print({"status": "error", "error": str(exc)})
+    out = {"status": "ok", "project": project_dir.name, "url": url,
+           "server_running": _board_is_served(url), **summary}
+    out["instructions"] = (
+        "Give the user url and end the turn: they set apply / abstain / dismiss and approve "
+        "on the page. When they come back: approved -> `findings-apply --yes`; otherwise "
+        "relay not_approved_because and the url again."
+    )
+    if not out["server_running"]:
+        out["instructions"] = ("The web UI is not answering there: ask the user to start it "
+                               "(`python web_ui/app.py`), or pass --base-url. " + out["instructions"])
+    out["_schema"] = _FINDINGS_BOARD_SCHEMA
+    return _print(out)
+
+
+_FINDINGS_APPLY_SCHEMA = {
+    "status": "'dry_run' | 'ok' | 'partial' (some edits skipped) | 'error'",
+    "apply": "dry run: the edits that would be written [{key, chunk_id, old, new, picked}]",
+    "applied": "--yes: cards whose edit is in the text now",
+    "dismissed": "cards dismissed (marked on _feedback.jsonl where they have a slot)",
+    "abstain": "dry run: cards left on abstain; abstained_left_on_board on --yes",
+    "marks_written": "--yes: _feedback.jsonl marks (picked -> resolved / false_positive; "
+    "default -> applied / review_dismissed)",
+    "skipped": "[{key, reason}]: edits that would not land and were not forced",
+    "chapters_realigned": "--yes: chapters recombined and realigned, left over from an earlier "
+    "run included; also on an unapproved board, which changes nothing else",
+    "instructions": "next step",
+}
+
+
+def _cmd_findings_apply(args: argparse.Namespace) -> int:
+    try:
+        out = apply_findings(_resolve_project(args.project), yes=args.yes, no_realign=args.no_realign)
+    except fboard.BoardUnreadable as exc:
+        return _print({"status": "error", "error": str(exc)})
+    if out.get("status") in ("ok", "partial"):
+        out["instructions"] = ("Relay applied, dismissed, skipped (with reasons) and the "
+                               "chapters realigned. Abstained cards stay on the board.")
+    out["_schema"] = _FINDINGS_APPLY_SCHEMA
+    return _print(out)
+
+
 def _cmd_skip(args: argparse.Namespace) -> int:
     project_dir = _resolve_project(args.project)
     recorded = progress.record_review(project_dir, kind="skipped")
@@ -519,6 +707,41 @@ def build_parser() -> argparse.ArgumentParser:
     judge.add_argument("--job-timeout", dest="job_timeout", type=float, default=None,
                        help="seconds one job may run before it is killed, both passes "
                             "(default: 900 on cursor and codex, 1800 on claude)")
+    tri = sub.add_parser("triage", help="the coded-checker triage pass the review runs first")
+    tri.add_argument("--project", required=True, help="Project id (under projects/) or path")
+    tri_gate = tri.add_mutually_exclusive_group()
+    tri_gate.add_argument("--estimate", action="store_true", help="what a wave would do (default)")
+    tri_gate.add_argument("--yes", action="store_true", help="prepare -> fanout -> commit")
+    tri.add_argument("--chapters", default=None, help="alignment stems, comma-separated")
+    tri.add_argument("--concurrency", type=int, default=None, help="parallel CLI processes")
+
+    vote_p = sub.add_parser("vote", help="the findings vote behind the apply/abstain/dismiss board")
+    vote_p.add_argument("--project", required=True, help="Project id (under projects/) or path")
+    vote_gate = vote_p.add_mutually_exclusive_group()
+    vote_gate.add_argument("--estimate", action="store_true",
+                           help="prepare and project tokens; spawns nothing")
+    vote_gate.add_argument("--yes", action="store_true", help="run the wave and commit votes.json")
+    vote_p.add_argument("--chapters", default=None, help="chapter ids, comma-separated")
+    vote_p.add_argument("--cli", choices=hstate.HEADLESS_CLIS, default=None,
+                        help="headless CLI (default: vote_headless_cli, else claude)")
+    vote_p.add_argument("--worker-model", default=None,
+                        help="pin the voting model (default: vote_worker_model, else claude-opus-5-5)")
+    vote_p.add_argument("--effort", choices=("low", "medium", "high", "xhigh", "default"),
+                        default=None, help="default: headless_effort_book_review_vote (high)")
+    vote_p.add_argument("--concurrency", type=int, default=None, help="parallel CLI processes (default 5)")
+    vote_p.add_argument("--job-timeout", dest="job_timeout", type=float, default=None,
+                        help="seconds one job may run before it is killed")
+
+    fb = sub.add_parser("findings-board", help="the findings page's url and what is picked on it")
+    fb.add_argument("--project", required=True, help="Project id (under projects/) or path")
+    fb.add_argument("--base-url", default=DEFAULT_BASE_URL,
+                    help=f"where the web UI is listening (default: {DEFAULT_BASE_URL})")
+
+    fa = sub.add_parser("findings-apply", help="apply the approved findings board (dry run unless --yes)")
+    fa.add_argument("--project", required=True, help="Project id (under projects/) or path")
+    fa.add_argument("--yes", action="store_true", help="write the approved board")
+    fa.add_argument("--no-realign", action="store_true",
+                    help="skip recombine/realign (the next --yes run finishes them)")
     return parser
 
 
@@ -536,6 +759,10 @@ def main(argv: list[str] | None = None) -> int:
         "board": _cmd_board,
         "revise": _cmd_revise,
         "skip": _cmd_skip,
+        "triage": _cmd_triage,
+        "vote": _cmd_vote,
+        "findings-board": _cmd_findings_board,
+        "findings-apply": _cmd_findings_apply,
     }[args.command](args)
 
 

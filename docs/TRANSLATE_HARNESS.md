@@ -291,9 +291,10 @@ machine label `applied`, never `resolved`. Neither verb needs the web UI to be r
 `triage_after_coded`, `image_model`, `figure_max_width`, `figure_quality`,
 `book_review_canary`,
 `book_review_after_translate`, `review_headless_cli`, `review_worker_model`,
-`review_concurrency`, and the thirteen `headless_effort_*` keys (`translate`,
+`review_concurrency`, `vote_headless_cli`, `vote_worker_model`, and the fourteen
+`headless_effort_*` keys (`translate`,
 `judges`, `annotations`, `footnotes`, `footnote_scan`, `triage`, `decisions_scan`,
-`decisions_consolidate`, `book_review`, `quotations_scan`, `quotations_map`,
+`decisions_consolidate`, `book_review`, `book_review_vote`, `quotations_scan`, `quotations_map`,
 `quotations_judge`, `archaisms_guided`).
 
 The three `triage_*` keys belong to the coded-checker triage pass rather than to a
