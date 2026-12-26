@@ -34,6 +34,7 @@ for _stream in (sys.stdout, sys.stderr):
 
 warnings.filterwarnings("ignore", message=r".*doesn't match a supported version.*")
 
+from src import activity  # noqa: E402
 from src import collection as collection_mod  # noqa: E402
 from src.free_release import archive, github, metadata, pdf, site_page  # noqa: E402
 from src.free_release import book as book_mod  # noqa: E402
@@ -248,7 +249,10 @@ def main(argv: list[str] | None = None) -> int:
     except Exception as exc:  # noqa: BLE001 - the network's errors, still one JSON object
         payload = {"status": "error", "error": f"{type(exc).__name__}: {exc}"}
     _emit(payload, project_dir, args.command)
-    return 1 if payload.get("ok") is False or payload.get("error") else 0
+    failed = payload.get("ok") is False or bool(payload.get("error"))
+    if not failed:
+        activity.record_cli(args, "publishing", skip=("status", "check", "verify"))
+    return 1 if failed else 0
 
 
 if __name__ == "__main__":

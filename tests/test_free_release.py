@@ -501,6 +501,18 @@ def test_the_whole_release_in_order(wired):
     assert run("status")[1]["blockers"] == []
 
 
+def test_only_a_step_that_did_something_counts_as_recent_work(wired):
+    state, run = wired
+    stamp = state["book"]["project_dir"] / "activity.json"
+    run("site")  # refused: GitHub comes first
+    run("github", "--dry-run")
+    run("status")
+    run("check")
+    assert not stamp.exists()
+    run("github")
+    assert json.loads(stamp.read_text(encoding="utf-8"))["working"]["what"] == "publishing"
+
+
 def test_a_blocked_book_publishes_nothing(wired, passing_epub):
     state, run = wired
     passing_epub["checks"] = [{"check": "note_counts_agree", "ok": False, "detail": "x"}]
