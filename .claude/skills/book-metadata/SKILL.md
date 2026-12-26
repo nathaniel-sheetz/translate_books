@@ -39,6 +39,7 @@ written.
 ```
 footnote-pass, image-pass, quotation-pass → family-review or theology-review
   → book-metadata: the edition and the site texts → build both EPUBs → verify
+  → free-release: PDF, GitHub release, the site, archive.org
   → kdp-publish: the store listing               (only for a book that goes to KDP)
 ```
 
@@ -422,10 +423,11 @@ python -X utf8 scripts/book_metadata.py verify --project <slug>
 
 Tell the user:
 - what was written, and where;
-- what is left to them: the commit and push in the site repo, a book folder to create,
-  an EPUB to upload;
+- what is left to them: the commit and push in the site repo, a book folder to create;
+- **to put the book out: run `free-release` next.** It makes the PDF, publishes both files
+  on GitHub, updates the book's page and adds the book to archive.org;
 - the gaps still open;
-- **for a book that goes to KDP: run `kdp-publish` next.** It reads this edition and
+- **for a book that goes to KDP: run `kdp-publish` after that.** It reads this edition and
   this draft. A book on the site is not enrolled in KDP Select.
 
 **Update the guide.** When the user's feedback on this book changed how a text is

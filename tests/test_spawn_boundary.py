@@ -44,6 +44,9 @@ _KNOWN_SPAWNS: frozenset[tuple[str, str]] = frozenset({
     ("src/harness/headless.py", "subprocess.run"),               # auth probe + taskkill on timeout
     ("src/judges/runner.py", "subprocess.run"),                  # git rev-parse
     ("scripts/compare_models.py", "subprocess.check_output"),    # git rev-parse
+    # gh, for releases. src/free_release/pdf.py also runs Calibre's ebook-convert, through
+    # an injected `run` this scan cannot see.
+    ("src/free_release/github.py", "subprocess.run"),
 })
 
 # argv[0] stems that mean "this is a headless CLI launch".
