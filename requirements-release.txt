@@ -1,0 +1,4 @@
+# optional: only free_release.py (archive.org uploads, and checking the PDF)
+internetarchive>=5.7.2
+pymupdf>=1.24
+markdown-it-py>=3.0

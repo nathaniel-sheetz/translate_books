@@ -38,6 +38,7 @@ from src.book_metadata import (
     ABOUT_BOOK_FILE,
     EDITION_NOTICE_FILE,
     PROJECT_FILE,
+    TRANSLATOR_NOTE_FILE,
     export_site_texts,
     load_book_metadata,
     load_site_metadata,
@@ -133,12 +134,12 @@ def _read_object(path: Path) -> dict[str, Any]:
     return data if isinstance(data, dict) else {}
 
 
-def _newer_than(epub: Path, project_dir: Path) -> list[str]:
+def newer_than(epub: Path, project_dir: Path) -> list[str]:
     """What changed after ``epub`` was built, so its counts and pages may be out of date."""
     built = epub.stat().st_mtime
     out = []
     for name in ("corrections_applied.jsonl", "annotations.jsonl", ABOUT_BOOK_FILE,
-                 "edition_notice.json"):
+                 EDITION_NOTICE_FILE, TRANSLATOR_NOTE_FILE, PROJECT_FILE):
         path = project_dir / name
         if path.exists() and path.stat().st_mtime > built:
             out.append(name)
@@ -426,7 +427,7 @@ def status(project_dir: Path) -> dict[str, Any]:
     epub_info: Optional[dict[str, Any]] = None
     if epub:
         epub_info = {"path": str(epub), "modified": _stamp(epub), **read_epub(epub)}
-        epub_info["changed_since_build"] = _newer_than(epub, project_dir)
+        epub_info["changed_since_build"] = newer_than(epub, project_dir)
 
     corrections = 0
     for _slug, work_dir_ in book_works:

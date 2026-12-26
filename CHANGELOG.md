@@ -2,6 +2,19 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.95.0.0] - 2026-12-26
+
+### Added
+- **Release a finished book on the free channels** (`scripts/free_release.py` and the `/free-release` skill). It makes a PDF of the free EPUB, publishes both as a GitHub release, writes the release lines on the book's site page, and creates or updates the book's archive.org item. `status` shows what is public and what stops a release, `check` prints the archive.org item in full, and `verify` reads the public item back.
+- **A PDF of the free edition**, on half-letter pages, made with Calibre and checked against the EPUB for its words, its pictures and its cover. A PDF that failed its checks, or came from another build of the EPUB, can't be published.
+- **Checks before anything goes public.** A release is refused for a failed EPUB check, an EPUB older than the last edits (in a collection, its members' edits too), a book in KDP Select or a KDP listing that can't be read, and a new edition whose note is missing or repeats an earlier release's. An upload to archive.org also needs the site's own account, an address that is free or already ours, and the same files on GitHub first.
+- **Dry runs for `github`, `site` and `archive`** that also work before the first release, so every public action can be approved in advance. `archive --test` makes a throwaway item.
+- The `archive` block in `prompts/publish_defaults.json`: the address prefix, the house tags and the credit lines. `requirements-release.txt` holds the optional packages.
+
+### Changed
+- **An EPUB now counts as out of date** when `project.json` or the translator's note changed after it was built. `book_metadata.py status` reports this too.
+- The `book-metadata` skill hands a finished book to `/free-release`, and `/kdp-publish` comes after it.
+
 ## [0.94.0.0] - 2026-12-23
 
 ### Added
