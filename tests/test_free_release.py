@@ -2,9 +2,12 @@
 
 import hashlib
 import json
+import os
+import subprocess
 import tomllib
 from collections import Counter
 from datetime import date
+from pathlib import Path
 
 import pytest
 
@@ -522,3 +525,239 @@ def test_a_network_error_is_one_json_object(wired, monkeypatch):
 
     monkeypatch.setattr(cli.github, "releases", _fail)
     assert run("github") == (1, {"status": "error", "error": "ConnectionError: offline"})
+
+
+def test_a_failed_run_is_mirrored_too(wired, monkeypatch):
+    state, run = wired
+    run("status")
+
+    def _fail(repo, slug):
+        raise ConnectionError("offline")
+
+    monkeypatch.setattr(cli.github, "releases", _fail)
+    run("status")
+    kept = book_mod.work_dir(state["book"]["project_dir"]) / "last_output.status.json"
+    assert json.loads(kept.read_text(encoding="utf-8"))["error"] == "ConnectionError: offline"
+
+
+def test_an_unknown_project_is_one_json_object(wired, monkeypatch):
+    _, run = wired
+
+    def _missing(arg):
+        raise FileNotFoundError("no project duque")
+
+    monkeypatch.setattr(cli.collection_mod, "resolve_book_or_collection", _missing)
+    assert run("status") == (1, {"status": "error", "error": "no project duque"})
+
+
+def test_dry_runs_before_github_show_what_will_be_public(wired):
+    state, run = wired
+    libro = state["book"]["libro_path"]
+    untouched = libro.read_bytes()
+
+    code, out = run("archive", "--dry-run")
+    assert code == 0 and out["action"] == "create" and "run github first" in out["warnings"][0]
+    code, out = run("site", "--with-archive", "--dry-run")
+    assert code == 0 and len(out["warnings"]) == 2
+    assert {c["field"]: c["after"] for c in out["changes"]} == {
+        "release": "el-pequeno-duque-v1", "archivo": "el-pequeno-duque.epub",
+        "pdf": "el-pequeno-duque.pdf", "archive": "casa-el-pequeno-duque"}
+    assert libro.read_bytes() == untouched
+    assert state["published"] == [] and state["archive"].items == {}
+
+
+def test_a_site_dry_run_shows_the_next_edition_and_an_added_pdf(wired):
+    state, run = wired
+    old = {"el-pequeno-duque.epub": "old", "el-pequeno-duque.pdf": "old"}
+    state["releases"] = [{"tag": "el-pequeno-duque-v1", "number": 1, "assets": old}]
+    after = {c["field"]: c["after"] for c in run("site", "--dry-run")[1]["changes"]}
+    assert after["release"] == "el-pequeno-duque-v2"
+
+    state["releases"] = [{"tag": "el-pequeno-duque-v1", "number": 1,
+                          "assets": {"el-pequeno-duque.epub": _sha(b"epub")}}]
+    after = {c["field"]: c["after"] for c in run("site", "--dry-run")[1]["changes"]}
+    assert after == {"release": "el-pequeno-duque-v1", "archivo": "el-pequeno-duque.epub",
+                     "pdf": "el-pequeno-duque.pdf"}
+
+
+def test_a_pdf_github_does_not_have_stays_off_archive_org(wired):
+    state, run = wired
+    state["releases"] = [{"tag": "el-pequeno-duque-v1", "number": 1, "assets": {
+        "el-pequeno-duque.epub": _sha(b"epub"), "el-pequeno-duque.pdf": "old"}}]
+    code, out = run("archive")
+    assert code == 1 and "replace_pdf" in out["errors"][0]
+    assert state["archive"].items == {}
+
+
+# ── what must not be misread ───────────────────────────────────────────────
+
+class FakeItem:
+    def __init__(self, exists, data):
+        self.exists, self.item_metadata = exists, data
+
+
+def _client_reading(item):
+    client = archive.Client.__new__(archive.Client)
+    client._session = type("Session", (), {"get_item": lambda self, identifier: item})()
+    return client
+
+
+def test_an_item_that_cannot_be_read_now_is_not_someone_else_s():
+    pending = FakeItem(True, {"error": "item creation pending", "errcode": 101})
+    with pytest.raises(RuntimeError, match="creation pending.*try again later"):
+        _client_reading(pending).read("casa-x")
+    assert _client_reading(FakeItem(False, {"error": "gone", "errcode": 104})).read("casa-x") == {}
+    data = {"metadata": {"uploader": ACCOUNT}, "files": []}
+    assert _client_reading(FakeItem(True, data)).read("casa-x") == data
+
+
+def test_an_unreadable_kdp_listing_does_not_hide_kdp_select(make, passing_epub):
+    book = make()
+    listing = book["project_dir"] / "kdp_listing.json"
+    assert book_mod.blockers(book)[0] == []  # none at all is fine
+    listing.write_text('{"kdp_select": true}', encoding="utf-8-sig")
+    assert "KDP Select" in book_mod.blockers(book)[0][0]
+    for broken in ('{"kdp_select": true,}', "[]"):
+        listing.write_text(broken, encoding="utf-8")
+        with pytest.raises(ValueError, match="kdp_listing.json"):
+            book_mod.blockers(book)
+
+
+def test_an_edition_note_already_published_is_refused(make):
+    book = make(release={"subjects": ["cuentos"], "edition_note": "Se corrige una nota.\nNada más."})
+    row = {"tag_name": "el-pequeno-duque-v2", "body": "Se corrige una nota.\r\nNada más.\r\n",
+           "assets": [{"name": "el-pequeno-duque.epub", "digest": "sha256:old"}]}
+    existing = github.releases("r/r", "el-pequeno-duque", lambda args: json.dumps([[row]]))
+    assert "el-pequeno-duque-v2" in github.plan(book, existing)["error"]
+
+    book["release"]["edition_note"] = "Se corrigen dos frases del capítulo III."
+    step = github.plan(book, existing)
+    assert "error" not in step and step["tag"] == "el-pequeno-duque-v3"
+    assert step["notes"] == "Se corrigen dos frases del capítulo III."
+
+
+def test_an_edit_in_a_member_makes_the_volume_stale(make, passing_epub, tmp_path, monkeypatch):
+    book = make()
+    member = tmp_path / "projects" / "cuento"
+    (member / "chunks").mkdir(parents=True)
+    (book["project_dir"] / "collection.json").write_text('{"members": ["cuento"]}', encoding="utf-8")
+    monkeypatch.setattr("src.collection._resolve_member_dir", lambda slug: member)
+    assert book_mod.blockers(book) == ([], [])
+
+    edited = member / "corrections_applied.jsonl"
+    edited.write_text("{}\n", encoding="utf-8")
+    later = book["epub"].stat().st_mtime + 10
+    os.utime(edited, (later, later))
+    error = book_mod.blockers(book)[0][0]
+    assert "cuento/corrections_applied.jsonl" in error and "collection-epub duque" in error
+
+
+def test_a_changed_project_json_makes_the_epub_stale(make, passing_epub):
+    book = make()
+    later = book["epub"].stat().st_mtime + 10
+    os.utime(book["project_dir"] / "project.json", (later, later))
+    assert "older than project.json" in book_mod.blockers(book)[0][0]
+
+
+def test_the_old_pdf_s_reader_text_is_still_processing(make):
+    book, client = make(), FakeArchive()
+    identifier, values = archive.target(book)
+    archive.publish(client, _archive_step(book, client))
+    files = client.items[identifier]["files"]
+    next(f for f in files if f["name"].endswith(".pdf"))["mtime"] = "2000"
+    text = {"name": "el-pequeno-duque_djvu.txt", "mtime": "1000"}
+    files += [text, {"name": "el-pequeno-duque_scandata.xml"}]
+    client.texts[identifier] = "niño"
+    result = archive.verify(book, client, identifier, values, Counter({"niño": 1}))
+    assert result["processing"] and not result["ok"]
+    text["mtime"] = "2001"
+    result = archive.verify(book, client, identifier, values, Counter({"niño": 1}))
+    assert result["ok"] and not result["processing"]
+
+
+@pytest.mark.parametrize("prefix", ["", "my-library-"])
+def test_an_unset_prefix_is_refused(make, prefix):
+    book = make()
+    book["house"]["archive"]["identifier_prefix"] = prefix
+    assert any("identifier_prefix" in e for e in metadata.check(book)[0])
+    book["release"]["archive_id"] = "otra-direccion"
+    assert metadata.check(book)[0] == []
+    del book["release"]["archive_id"]
+    book["libro"]["archive"] = "casa-viejo"
+    assert metadata.check(book)[0] == []
+
+
+def test_a_site_page_with_the_old_status_is_a_warning(make):
+    assert metadata.check(make())[1] == []
+    errors, notes = metadata.check(make(libro=LIBRO.replace('"revisada"', '"beta"')))
+    assert not errors and "'beta'" in notes[0] and "'revisada'" in notes[0]
+
+
+def test_a_missing_pdf_does_not_break_the_plan(make):
+    book, client = make(), FakeArchive()
+    archive.publish(client, _archive_step(book, client))
+    book["pdf"].unlink()
+    assert list(_archive_step(book, client)["files"]) == ["el-pequeno-duque.pdf"]
+
+
+def test_the_first_upload_keeps_old_versions_too(make):
+    client = FakeArchive()
+    archive.publish(client, _archive_step(make(), client))
+    headers = client.calls[0][3]
+    assert headers == archive.KEEP_OLD and headers is not archive.KEEP_OLD
+
+
+def test_a_lower_case_libre_tag_counts(make, passing_epub):
+    book = make()
+    book["meta"]["translator_note_body"] = "Espero.\n\n[libre] Nuestro sitio."
+    assert book_mod.blockers(book) == ([], [])
+
+
+# ── making the PDF ─────────────────────────────────────────────────────────
+
+@pytest.fixture
+def calibre(monkeypatch):
+    """A stand-in converter: ``build(book, run=calibre(...))`` writes ``output`` as the PDF."""
+    words = Counter({"niño": 10})
+    monkeypatch.setattr(pdf, "find_converter", lambda: "ebook-convert")
+    monkeypatch.setattr(pdf, "epub_contents", lambda epub: (words, 1))
+    monkeypatch.setattr(pdf, "pdf_contents", lambda path: {
+        "pages": 3, "words": words if path.read_bytes() == b"good" else Counter(),
+        "pictures": 1, "cover": 0.9})
+
+    def _calibre(output=b"good", code=0, stderr=""):
+        def _run(args, **kwargs):
+            if output is not None:
+                Path(args[2]).write_bytes(output)
+            return subprocess.CompletedProcess(args, code, stdout="", stderr=stderr)
+        return _run
+
+    return _calibre
+
+
+def test_a_pdf_is_made_checked_and_recorded(make, calibre):
+    book = make()
+    result = pdf.build(book, run=calibre())
+    assert result["ok"] and result["pages"] == 3 and book["pdf"].read_bytes() == b"good"
+    assert pdf.problems(book, pdf.load_record(book["project_dir"])) == []
+    assert not list(book["pdf"].parent.glob("*.partial"))
+
+
+def test_a_failed_conversion_keeps_the_pdf_there_was(make, calibre, monkeypatch):
+    book = make()
+    result = pdf.build(book, run=calibre(output=None, code=1, stderr="no font"))
+    assert not result["ok"] and "no font" in result["error"]
+    assert not pdf.build(book, run=calibre(output=None))["ok"]  # it said nothing, and made nothing
+    assert book["pdf"].read_bytes() == b"pdf"
+
+    monkeypatch.setattr(pdf, "find_converter", lambda: None)
+    assert "install Calibre" in pdf.build(book)["error"]
+    book["epub"].unlink()
+    assert "not found" in pdf.build(book)["error"]
+
+
+def test_a_pdf_that_fails_its_checks_cannot_go_out(make, calibre):
+    book = make()
+    assert not pdf.build(book, run=calibre(output=b"no text"))["ok"]
+    problems = pdf.problems(book, pdf.load_record(book["project_dir"]))
+    assert len(problems) == 1 and "10 of 10 words missing" in problems[0]

@@ -19,6 +19,9 @@ MAX_SUBJECTS = 10
 #: Servers commonly stop at 8 KB of headers in all.
 MAX_HEADER_BYTES = 7000
 
+#: The prefix in publish_defaults.example.json, which nobody means to publish under.
+EXAMPLE_PREFIX = "my-library-"
+
 _ID_RE = re.compile(r"[a-z0-9][a-z0-9._-]{4,79}")
 _DEED_RE = re.compile(r"/deed(?:\.[A-Za-z_-]+)?/?$")
 #: archive.org prefers the three-letter MARC codes.
@@ -166,6 +169,10 @@ def check(book: dict[str, Any]) -> tuple[list[str], list[str]]:
         errors.append(f"{len(tags)} subjects with the house tags; archive.org asks for at most "
                       f"{MAX_SUBJECTS}")
     ident = identifier(book)
+    if not (book["libro"].get("archive") or release.get("archive_id")) and (
+            settings(book).get("identifier_prefix") or EXAMPLE_PREFIX) == EXAMPLE_PREFIX:
+        errors.append("set archive.identifier_prefix in prompts/publish_defaults.json: it starts the "
+                      "item's permanent address")
     if not _ID_RE.fullmatch(ident):
         errors.append(f"identifier {ident!r}: 5 to 80 characters, lower case letters, digits, "
                       "'.', '_' or '-', starting with a letter or digit")
@@ -179,6 +186,10 @@ def check(book: dict[str, Any]) -> tuple[list[str], list[str]]:
     if len(authors(book)) == 1 and book["libro"].get("titulo") not in (None, book["meta"]["title"]):
         warnings.append(f"titles differ: libro.toml {book['libro']['titulo']!r}, "
                         f"project.json {book['meta']['title']!r}")
+    status = (book["meta"]["edition"] or {}).get("status")
+    if status and book["libro"].get("edicion") not in (None, status):
+        warnings.append(f"the site's page says edicion = {book['libro']['edicion']!r} and the book is "
+                        f"{status!r}: change it in libro.toml")
     from src.kdp.gutenberg import names_trademark
 
     if names_trademark(values.get("description", "")):

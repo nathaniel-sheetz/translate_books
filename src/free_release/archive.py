@@ -11,6 +11,7 @@ from __future__ import annotations
 import re
 import unicodedata
 from datetime import date
+from pathlib import Path
 from typing import Any, Optional
 
 from src.free_release import metadata
@@ -46,9 +47,20 @@ class Client:
         return self._ia.get_username(keys["access"], keys["secret"])
 
     def read(self, identifier: str) -> dict[str, Any]:
-        """``{metadata, files}``, or ``{}`` when there is no such item."""
+        """``{metadata, files}``, or ``{}`` when there is no such item.
+
+        An address can be taken and still not readable: an item being created, or
+        one whose servers are down. That raises, so it is not read as someone else's.
+        """
         item = self._session.get_item(identifier)
-        return dict(item.item_metadata) if item.exists else {}
+        if not item.exists:
+            return {}
+        data = dict(item.item_metadata)
+        if not data.get("metadata"):
+            raise RuntimeError(f"archive.org cannot show {identifier} right now "
+                               f"({data.get('error') or 'no metadata'}): try again later, and keep "
+                               "the same archive_id")
+        return data
 
     def upload(self, identifier: str, files: dict[str, str], values: Optional[dict[str, Any]],
                headers: dict[str, str]) -> None:
@@ -136,7 +148,9 @@ def plan(book: dict[str, Any], identifier: str, values: dict[str, Any], remote: 
         errors.append(f"{identifier} already exists and is not this account's item: choose another "
                       "archive_id in release.json")
     remote_md5 = {f["name"]: f.get("md5") for f in remote.get("files", [])}
-    files = {n: p for n, p in local.items() if remote_md5.get(n) != file_hash(p, "md5")}
+    # A missing file counts as changed: the release gate says which one, and how to make it.
+    files = {n: p for n, p in local.items()
+             if not Path(p).exists() or remote_md5.get(n) != file_hash(p, "md5")}
     changes = {k: v for k, v in values.items()
                if k not in FIXED_FIELDS and _differs(held.get(k), v)}
     for key in FIXED_FIELDS:
@@ -148,11 +162,12 @@ def plan(book: dict[str, Any], identifier: str, values: dict[str, Any], remote: 
 
 
 def publish(client: Any, step: dict[str, Any]) -> None:
+    # The library adds its own headers to the dict it is given, so each upload gets a copy.
     if step["action"] == "create":
-        client.upload(step["identifier"], step["files"], step["metadata"], {})
+        client.upload(step["identifier"], step["files"], step["metadata"], dict(KEEP_OLD))
         return
     if step["files"]:
-        client.upload(step["identifier"], step["files"], None, KEEP_OLD)
+        client.upload(step["identifier"], step["files"], None, dict(KEEP_OLD))
     if step["metadata"]:
         client.modify(step["identifier"], step["metadata"])
 
@@ -166,7 +181,8 @@ def verify(book: dict[str, Any], client: Any, identifier: str, values: dict[str,
     """Read the public item back.
 
     ``processing`` is true while archive.org has not made the reader's files
-    yet, which takes minutes to hours. ``epub_words`` counts the EPUB's words:
+    yet, or still has the ones of the PDF this one replaced. That takes minutes
+    to hours. ``epub_words`` counts the EPUB's words:
     the text archive.org made from the PDF has to hold them, accents and all.
     """
     remote = client.read(identifier)
@@ -189,7 +205,9 @@ def verify(book: dict[str, Any], client: Any, identifier: str, values: dict[str,
                   else _differs(held.get(k), v))]
     _check("metadata", not differ, f"differs in {differ}" if differ else "as drafted")
     text_name = f"{book['slug']}_djvu.txt"
-    processing = text_name not in files
+    pdf_row = files.get(f"{book['slug']}.pdf") or {}
+    processing = (text_name not in files
+                  or int(files[text_name].get("mtime") or 0) < int(pdf_row.get("mtime") or 0))
     if not processing:
         accented = {w for w in epub_words if len(w) >= 4 and not w.isascii()}
         missing = accented - _words(client.text(identifier, text_name))

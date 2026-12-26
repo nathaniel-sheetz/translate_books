@@ -139,7 +139,7 @@ def newer_than(epub: Path, project_dir: Path) -> list[str]:
     built = epub.stat().st_mtime
     out = []
     for name in ("corrections_applied.jsonl", "annotations.jsonl", ABOUT_BOOK_FILE,
-                 "edition_notice.json", TRANSLATOR_NOTE_FILE):
+                 EDITION_NOTICE_FILE, TRANSLATOR_NOTE_FILE, PROJECT_FILE):
         path = project_dir / name
         if path.exists() and path.stat().st_mtime > built:
             out.append(name)

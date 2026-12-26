@@ -18,11 +18,20 @@ def work_dir(project_dir: Path) -> Path:
 
 
 def read_json(path: Path) -> dict[str, Any]:
+    """The object in ``path``, or ``{}`` when there is no such file.
+
+    A file that cannot be read raises ``ValueError``: taken as empty, a typo in
+    kdp_listing.json would hide its KDP Select enrolment.
+    """
     try:
-        data = json.loads(Path(path).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+        data = json.loads(Path(path).read_text(encoding="utf-8-sig"))
+    except FileNotFoundError:
         return {}
-    return data if isinstance(data, dict) else {}
+    except ValueError as exc:
+        raise ValueError(f"{path} is not readable JSON: {exc}") from exc
+    if not isinstance(data, dict):
+        raise ValueError(f"{path} is not a JSON object")
+    return data
 
 
 def file_hash(path: Path, algorithm: str = "sha256") -> str:
@@ -93,6 +102,7 @@ def blockers(book: dict[str, Any], *, released: bool = False,
     already have.
     """
     from src import site_texts
+    from src.collection import is_collection_dir
     from src.kdp.verify import LIBRE, verify
 
     errors: list[str] = []
@@ -100,27 +110,32 @@ def blockers(book: dict[str, Any], *, released: bool = False,
     if read_json(book["project_dir"] / "kdp_listing.json").get("kdp_select") is True:
         errors.append("kdp_listing.json has kdp_select: true. KDP Select requires the ebook to be "
                       "exclusive to Amazon, so the book cannot be given away while it is enrolled")
-    epub = book["epub"]
+    epub, project_dir = book["epub"], book["project_dir"]
+    volume = is_collection_dir(project_dir)
+    build = (f"python scripts/harness.py "
+             f"{'collection-epub' if volume else 'epub --project'} {project_dir.name} --target libre")
     if not epub.exists():
-        errors.append(f"{epub} not found: python scripts/harness.py epub --project "
-                      f"{book['project_dir'].name} --target libre")
+        errors.append(f"{epub} not found: {build}")
         return errors, warnings
-    checked = verify(book["project_dir"], epub, target=LIBRE)
+    checked = verify(project_dir, epub, target=LIBRE)
     for check in checked.get("checks", []):
         if not check["ok"]:
             errors.append(f"EPUB check {check['check']}: {check['detail']}")
     if checked.get("error"):
         errors.append(checked["error"])
-    newer = site_texts.newer_than(epub, book["project_dir"])
+    newer = site_texts.newer_than(epub, project_dir)
+    if volume:  # its text is edited in the members' own folders
+        newer += [f"{slug}/{name}" for slug, folder in site_texts.works(project_dir) if slug
+                  for name in site_texts.newer_than(epub, folder)]
     if newer:
         text = f"the EPUB is older than {', '.join(newer)}"
         if released:
             warnings.append(f"{text}. It is the file already released, so it can still go out; "
                             "rebuild it to publish those changes as a new edition")
         else:
-            errors.append(f"{text}: rebuild it with --target libre")
+            errors.append(f"{text}: rebuild it with {build}")
     note = str(book["meta"].get("translator_note_body") or "")
-    if note.strip() and "[LIBRE]" not in note:
+    if note.strip() and "[LIBRE]" not in note.upper():
         text = ("translator_note.json has no [LIBRE] paragraph, so the free edition closes like the "
                 "Kindle one: copy the house text in prompts/translator_note_default*.txt")
         (warnings if released else errors).append(text)

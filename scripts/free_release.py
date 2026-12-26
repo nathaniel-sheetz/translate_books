@@ -41,8 +41,11 @@ from src.free_release import book as book_mod  # noqa: E402
 _TEST_FILE = "archive_test.json"
 
 
-def _emit(payload: dict, project_dir: Path, command: str) -> None:
+def _emit(payload: dict, project_dir: Path | None, command: str) -> None:
     text = json.dumps(payload, ensure_ascii=False, indent=2)
+    if project_dir is None:  # the project itself was not found
+        print(text)
+        return
     folder = book_mod.work_dir(project_dir)
     try:
         folder.mkdir(parents=True, exist_ok=True)
@@ -130,8 +133,21 @@ def cmd_github(args: argparse.Namespace, book: dict) -> dict:
     return out
 
 
+def _after_github(book: dict, existing: list[dict]) -> list[dict]:
+    """The releases as they will be once ``github`` has run, for a dry run before it."""
+    step = github.plan(book, existing)
+    held = existing[-1]["assets"] if existing and existing[-1]["tag"] == step["tag"] else {}
+    return [*existing, {"tag": step["tag"],
+                        "assets": {**held, **{Path(f).name: None for f in step["files"]}}}]
+
+
 def cmd_site(args: argparse.Namespace, book: dict) -> dict:
     existing = github.releases(_repo(book), book["slug"])
+    notes = []
+    if args.dry_run and book["epub"].exists() and (
+            github.plan(book, existing)["action"] != "unchanged"):
+        existing = _after_github(book, existing)
+        notes.append("these are the lines after github has run: run it first")
     if not existing:
         return {"ok": False, "error": "no GitHub release yet: run github first, so the page never "
                                       "links to a file that is not there"}
@@ -140,10 +156,14 @@ def cmd_site(args: argparse.Namespace, book: dict) -> dict:
         if not args.with_archive:
             del values["archive"]
         elif not archive.Client().read(values["archive"]):
-            return {"ok": False, "error": f"no item {values['archive']} on archive.org yet: run "
-                                          "archive first (a new one can take a few minutes)"}
+            text = (f"no item {values['archive']} on archive.org yet: run archive first (a new one "
+                    "can take a few minutes)")
+            if not args.dry_run:
+                return {"ok": False, "error": text}
+            notes.append(text)
     result = site_page.write(book["libro_path"], values, dry_run=args.dry_run)
-    return {"ok": True, **result, "next": "commit and push in the site repo; nothing here does that"}
+    return {"ok": True, "warnings": notes, **result,
+            "next": "commit and push in the site repo; nothing here does that"}
 
 
 def _test_id(book: dict) -> str:
@@ -154,8 +174,12 @@ def _test_id(book: dict) -> str:
 def cmd_archive(args: argparse.Namespace, book: dict) -> dict:
     existing = github.releases(_repo(book), book["slug"])
     errors, notes = _gate(book, existing)
-    if not args.test and not github.is_released(book, existing):
-        errors.append("this EPUB is not the released one: run github first")
+    if not args.test and book["epub"].exists():
+        ahead = github.plan(book, existing)["action"]
+        if ahead != "unchanged":
+            # The approval gate shows this dry run before anything is public.
+            (notes if args.dry_run else errors).append(
+                f"GitHub does not have these files yet ({ahead}): run github first")
     client = archive.Client()
     identifier, values = archive.target(book, test=args.test)
     step = archive.plan(book, identifier, values, client.read(identifier), client.account())
@@ -215,16 +239,14 @@ def _parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     args = _parser().parse_args(argv)
+    project_dir = None
     try:
         project_dir = collection_mod.resolve_book_or_collection(args.project)
         payload = _COMMANDS[args.command](args, book_mod.load(project_dir))
     except (FileNotFoundError, ValueError, RuntimeError) as exc:
-        print(json.dumps({"status": "error", "error": str(exc)}, ensure_ascii=False, indent=2))
-        return 1
+        payload = {"status": "error", "error": str(exc)}
     except Exception as exc:  # noqa: BLE001 - the network's errors, still one JSON object
-        print(json.dumps({"status": "error", "error": f"{type(exc).__name__}: {exc}"},
-                         ensure_ascii=False, indent=2))
-        return 1
+        payload = {"status": "error", "error": f"{type(exc).__name__}: {exc}"}
     _emit(payload, project_dir, args.command)
     return 1 if payload.get("ok") is False or payload.get("error") else 0
 

@@ -101,7 +101,8 @@ Run `check` until it is clean. It prints the archive.org item in full.
 
 ### 4. STOP, G1: approve the release
 
-Run `github --dry-run` and `archive --dry-run`, then end the turn with:
+Run `github --dry-run`, `site --with-archive --dry-run` and `archive --dry-run`, then end the
+turn with (their «run it first» warnings are expected here):
 - the PDF's path and page count, and anything that looked off;
 - the item as `check` prints it: address, tags, description, credits, license, rights;
 - **every public action, in order:** the GitHub release or added file, the site's lines and
@@ -141,8 +142,8 @@ Then give the user:
 
 ## A new edition
 
-Rebuild through book-metadata with its new version, run `pdf`, write `edition_note`, and go
-through the same gate. GitHub gets a new release and the old one stays. The archive.org
+Rebuild through book-metadata with its new version, run `pdf`, write a new `edition_note` (the
+script refuses one an earlier release already carries), and go through the same gate. GitHub gets a new release and the old one stays. The archive.org
 item keeps its address: the new files replace the old, which stay under `history/files/`.
 
 ## Notes
@@ -154,7 +155,8 @@ item keeps its address: the new files replace the old, which stay under `history
   in the settings). The script refuses another, because the email is public for good.
 - **A collection page of our own** needs 50 items on archive.org. Until then the house tag
   is what groups the books.
-- **Rerunning is safe.** Every command compares first and reports `unchanged`.
+- **Rerunning is safe.** Every command compares first and reports `unchanged`. The exception is
+  `archive --test`: its address has the day in it, so on another day it makes a second item.
 - **`projects/` is gitignored,** so Glob and Grep return nothing there.
 
 ## Friction logs

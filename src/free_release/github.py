@@ -26,7 +26,7 @@ def gh(args: list[str]) -> str:
 
 
 def releases(repo: str, slug: str, run: Callable[[list[str]], str] = gh) -> list[dict[str, Any]]:
-    """The book's releases, oldest first: ``{tag, number, assets: {name: sha256 or None}}``."""
+    """The book's releases, oldest first: ``{tag, number, notes, assets: {name: sha256 or None}}``."""
     tag_re = re.compile(rf"{re.escape(slug)}-v(\d+)")
     found = []
     # --slurp keeps a second page of results one JSON document.
@@ -39,13 +39,20 @@ def releases(repo: str, slug: str, run: Callable[[list[str]], str] = gh) -> list
         for asset in row.get("assets", []):
             kind, _, value = str(asset.get("digest") or "").partition(":")
             assets[asset["name"]] = value if kind == "sha256" else None
-        found.append({"tag": row["tag_name"], "number": int(match.group(1)), "assets": assets})
+        found.append({"tag": row["tag_name"], "number": int(match.group(1)),
+                      "notes": str(row.get("body") or ""), "assets": assets})
     return sorted(found, key=lambda r: r["number"])
 
 
 def is_released(book: dict[str, Any], existing: list[dict[str, Any]]) -> bool:
     return bool(existing) and book["epub"].exists() and (
         existing[-1]["assets"].get(book["epub"].name) == file_hash(book["epub"]))
+
+
+def _said_before(note: str, existing: list[dict[str, Any]]) -> Optional[str]:
+    """The tag of the release that already carries this note, however GitHub wrapped its lines."""
+    return next((r["tag"] for r in existing
+                 if " ".join(str(r.get("notes") or "").split()) == " ".join(note.split())), None)
 
 
 def plan(book: dict[str, Any], existing: list[dict[str, Any]]) -> dict[str, Any]:
@@ -63,6 +70,9 @@ def plan(book: dict[str, Any], existing: list[dict[str, Any]]) -> dict[str, Any]
         if existing and not note:
             out["error"] = ("the EPUB differs from the released one, so this is a new edition: "
                             "say what changed in release.json edition_note")
+        elif existing and (tag := _said_before(note, existing)):
+            out["error"] = (f"release.json edition_note is still the note of {tag}: say what changed "
+                            "in this edition")
         return out
     current = existing[-1]
     out = {**base, "tag": current["tag"], "files": []}

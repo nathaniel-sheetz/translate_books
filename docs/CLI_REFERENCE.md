@@ -543,10 +543,11 @@ the keys `ia configure` saves in the user's own folder.
 - `check`: validates `.harness/release/release.json` (`subjects`, `edition_note`,
   `archive_id`) and prints the archive.org item built from the book's own record.
 - `github`: creates `<site_slug>-v<N>` for a new or changed EPUB, or adds the PDF to the
-  current release.
+  current release. A new edition needs an `edition_note` no earlier release carries.
 - `site`: writes `release`, `archivo`, `pdf` and, with `--with-archive`, `archive` in the
-  book's `libro.toml`. Commits stay in the site repo.
-- `archive`: creates or updates the item. Old files are kept under `history/files/`. It
+  book's `libro.toml`. Commits stay in the site repo. Before `github` has run, `--dry-run`
+  shows the lines as they will be.
+- `archive`: creates or updates the item, once GitHub has the same EPUB and PDF. Old files are kept under `history/files/`. It
   refuses an account other than the site's, since every item shows its uploader's email.
   `--test` makes a throwaway item in `test_collection`.
 - `verify`: reads the item back: our files unaltered, the metadata, and the accents in the
