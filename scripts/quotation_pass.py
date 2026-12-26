@@ -49,6 +49,7 @@ for _stream in (sys.stdout, sys.stderr):
 
 warnings.filterwarnings("ignore", message=r".*doesn't match a supported version.*")
 
+from src import activity  # noqa: E402
 from src.harness import state as hstate  # noqa: E402
 from src.quotations import quotations_dir  # noqa: E402
 from src.quotations import apply as qapply  # noqa: E402
@@ -563,7 +564,10 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
-    return _DISPATCH[args.command](args)
+    code = _DISPATCH[args.command](args)
+    if code == 0:
+        activity.record_cli(args, "quotations", skip=("index", "status", "board", "asks", "verify"))
+    return code
 
 
 if __name__ == "__main__":

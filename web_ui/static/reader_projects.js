@@ -318,6 +318,18 @@
         document.querySelectorAll('.project-card[data-status]').forEach(function (card) {
             card.style.display = showsStatus(card.dataset.status) ? '' : 'none';
         });
+        syncSections();
+    }
+
+    // A section heading (Recent / the rest) goes when the filter hides all its cards.
+    function syncSections() {
+        document.querySelectorAll('.library-section').forEach(function (heading) {
+            var cards = document.querySelectorAll(
+                '.project-card[data-section="' + heading.dataset.section + '"]');
+            heading.hidden = !Array.prototype.some.call(cards, function (card) {
+                return card.style.display !== 'none';
+            });
+        });
     }
 
     (function () {
@@ -389,6 +401,7 @@
                 card.dataset.status = data.status;
                 api.close();
                 card.style.display = showsStatus(data.status) ? '' : 'none';
+                syncSections();
             })
             .catch(function () {
                 archiveBtn.disabled = false;

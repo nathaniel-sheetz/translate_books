@@ -59,7 +59,7 @@ for _stream in (sys.stdout, sys.stderr):
 warnings.filterwarnings("ignore", message=r".*doesn't match a supported version.*")
 
 from src import collection as collection_mod  # noqa: E402
-from src import edition_record, site_texts  # noqa: E402
+from src import activity, edition_record, site_texts  # noqa: E402
 
 _OUTPUT_DIR: Path | None = None
 _COMMAND = ""
@@ -303,6 +303,8 @@ def main(argv: list[str] | None = None) -> int:
     _emit(payload)
     failed = payload.get("ok") is False or bool(payload.get("error")) or (
         args.command == "apply" and bool(payload.get("errors")))
+    if not failed:
+        activity.record_cli(args, "publishing", skip=("status", "verify"))
     return 1 if failed else 0
 
 

@@ -58,6 +58,7 @@ warnings.filterwarnings("ignore", message=r".*doesn't match a supported version.
 os.environ.setdefault("HF_HUB_DISABLE_PROGRESS_BARS", "1")
 os.environ.setdefault("TRANSFORMERS_VERBOSITY", "error")
 
+from src import activity  # noqa: E402
 from src.annotations import review  # noqa: E402
 from src.annotations.store import ANNOTATION_TYPES  # noqa: E402
 from src.harness import state as hstate  # noqa: E402
@@ -320,7 +321,10 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
-    return _DISPATCH[args.command](args)
+    code = _DISPATCH[args.command](args)
+    if code == 0:
+        activity.record_cli(args, "annotations", skip=())
+    return code
 
 
 if __name__ == "__main__":

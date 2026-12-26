@@ -376,6 +376,31 @@ body {
     display: grid;
 }
 
+/* Recent / the rest: a heading across the grid's columns. */
+.library-section {
+    grid-column: 1 / -1;
+    margin: 0;
+    font-family: -apple-system, BlinkMacSystemFont, sans-serif;
+    font-size: 15px;
+    font-weight: 600;
+    color: var(--text-heading);
+}
+
+.library-section[data-section="rest"] {
+    margin-top: 18px;
+}
+
+.library-section[hidden] {
+    display: none;
+}
+
+/* Why a book is in Recent: "Reading · today". */
+.card-recent {
+    font-size: 12.5px;
+    line-height: 1.3;
+    color: var(--text-muted3);
+}
+
 .project-card {
     position: relative;
     min-width: 0;
@@ -759,6 +784,11 @@ body {
     .library-posters .card-title {
         font-size: 14px;
     }
+}
+
+.library-posters .card-recent {
+    color: rgba(255, 255, 255, 0.88);
+    text-shadow: 0 1px 2px rgba(0, 0, 0, 0.5);
 }
 
 .library-posters .status-pill {

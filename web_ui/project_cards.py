@@ -33,6 +33,7 @@ import zlib
 from pathlib import Path
 from typing import Any, Optional
 
+from src import activity
 from src.annotations.summary import project_annotation_summary
 from web_ui.evaluations import REVIEW_JUDGE_TYPES, empty_type_counts, load_project_type_counts
 
@@ -58,6 +59,11 @@ _WATCHED_FILES = (
     # Marking a chapter reviewed changes the unread count and nothing else on
     # disk, so without this the card would go stale until some unrelated file moved.
     "reviewed.json",
+    # What the Recent section ranks by (src/activity.py).
+    activity.ACTIVITY_FILE,
+    "bookmark.json",
+    "pipeline_state.json",
+    "corrections_applied.jsonl",
 )
 
 # Resolved project path -> (fingerprint, card). Module-level: the card content
@@ -298,6 +304,8 @@ def build_project_card(project_dir: Path, project_id: str) -> dict:
         from all of the above by :func:`derive_status`), and what the library
         draws: ``chapters_total``/``chapters_translated``, ``cover`` (a file
         under ``images/``, or ``None``), ``cover_version`` and ``cloth``.
+        ``activity`` is when it was last read and worked on
+        (:func:`src.activity.last_activity`).
 
         The dict is the cached instance — callers must treat it as read-only.
     """
@@ -394,6 +402,7 @@ def build_project_card(project_dir: Path, project_id: str) -> dict:
         "awaiting_review": ann["awaiting_review"],
         "empty_footnotes": ann["empty_footnotes"],
         "flag_counts": flag_counts,
+        "activity": activity.last_activity(project_dir),
     }
 
     _CARD_CACHE[cache_key] = (fingerprint, card)
@@ -408,14 +417,16 @@ _SUMMED_KEYS = (
 )
 
 
-def build_collection_card(collection_dir: Path, member_cards: list[dict]) -> dict:
+def build_collection_card(collection_dir: Path, member_cards: list[dict], *,
+                          members_count_as_activity: bool = True) -> dict:
     """One library card for a collection, from its members' cards.
 
     Counts and flags are summed. The status is the earliest harness stage any
     member is still in (one book still pending makes the volume pending), so
     the card says what the volume is waiting on. Archived is the collection's
     own choice, read from its ``project.json``. The cover is the volume's own
-    (``images/cover.*`` in the collection folder), never a member's.
+    (``images/cover.*`` in the collection folder), never a member's. Its last
+    activity is the newest of its own and, unless told otherwise, its members'.
 
     Not cached: each member card already is, and this is a handful of sums.
     """
@@ -449,5 +460,8 @@ def build_collection_card(collection_dir: Path, member_cards: list[dict]) -> dic
         "cloth": zlib.crc32(project_id.encode("utf-8")) % COVER_CLOTHS,
         "is_collection": True,
         "members": [c["id"] for c in member_cards],
+        "activity": activity.merge(
+            [activity.last_activity(collection_dir)]
+            + [c["activity"] for c in member_cards if members_count_as_activity]),
     })
     return card

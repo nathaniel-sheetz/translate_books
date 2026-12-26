@@ -16,7 +16,7 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
     <link rel="manifest" href="{{ url_for('static', filename='manifest.webmanifest') }}">
     <title>{{ t.reader_title }}</title>
-    <link rel="stylesheet" href="{{ url_for('static', filename='reader.css') }}?v=19">
+    <link rel="stylesheet" href="{{ url_for('static', filename='reader.css') }}?v=20">
     <link rel="stylesheet" href="{{ url_for('static', filename='concordance.css') }}">
     {% if mode == "read" and reader_ui_version == "v2" %}
     <link rel="stylesheet" href="{{ url_for('static', filename='reader_sheet_v2.css') }}?v=26">
@@ -220,7 +220,15 @@
     {%- endmacro %}
     <div class="project-grid library-{{ library_view }}" id="project-grid">
         {% for p in projects %}
+        {#- Recent and the rest share the one grid, so the view toggle and the
+            badge fitting see every card; the headings span its columns. -#}
+        {% if recent_count and loop.first %}
+        <h2 class="library-section" data-section="recent">{{ t.recent_heading }}</h2>
+        {% elif recent_count and loop.index0 == recent_count %}
+        <h2 class="library-section" data-section="rest">{{ t.other_books_heading }}</h2>
+        {% endif %}
         <article class="project-card st-{{ p.status }}{% if p.status == 'archived' %} card-archived{% endif %}"
+                 data-section="{{ 'recent' if loop.index0 < recent_count else 'rest' }}"
                  data-status="{{ p.status }}"
                  data-flags='{{ p.flag_counts | tojson }}'>
             {#- The whole tile is one link into the book (the reader when there
@@ -241,6 +249,9 @@
             </div>
             <div class="card-meta">
                 <h2 class="card-title">{{ p.display_title }}</h2>
+                {% if p.recent_label %}
+                <span class="card-recent">{{ p.recent_label }}</span>
+                {% endif %}
                 {% if p.is_collection %}
                 <span class="collection-tag">{{ t.collection_label }} · {{ t.collection_works.format(n=p.members | length) }}</span>
                 {% endif %}
@@ -328,7 +339,7 @@
         {%- for skey in statuses %}{{ skey | tojson }}: {{ t['status_' ~ skey] | tojson }}{{ ',' if not loop.last }}{% endfor -%}
     }
 };</script>
-<script src="{{ url_for('static', filename='reader_projects.js') }}?v=8"></script>
+<script src="{{ url_for('static', filename='reader_projects.js') }}?v=9"></script>
 
 {% elif mode == "chapters" %}
 <!-- Chapter list -->

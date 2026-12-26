@@ -290,3 +290,22 @@ def test_the_collection_card_shows_the_volumes_own_cover(client, library):
     Image.new("RGB", (60, 90), (200, 30, 30)).save(library / "plumer-volumen" / "images" / "cover.png")
     resp = client.get("/projects/plumer-volumen/cover-thumb")
     assert resp.status_code == 200 and resp.mimetype == "image/jpeg"
+
+
+def test_a_collection_takes_its_works_activity_unless_they_are_listed(client, monkeypatch):
+    def last_read(show_works):
+        """Whether each card handed to the Recent section carries a reading time."""
+        seen = {}
+        monkeypatch.setattr(app_module.activity, "pick_recent", lambda cards, **kw: seen.update(
+            {c["id"]: bool(c["activity"]["reading"]) for c in cards}) or [])
+        client.set_cookie("reader_show_works", "1" if show_works else "0")
+        client.get("/read/")
+        return seen
+
+    write_json(app_module._resolve_project_dir("short-sermons") / "activity.json",
+               {"reading": {"at": "2026-12-01T09:00:00", "what": "read"}})
+    clear_card_cache()
+    folded = last_read(show_works=False)
+    assert folded["plumer-volumen"] is True and "short-sermons" not in folded
+    listed = last_read(show_works=True)
+    assert listed["short-sermons"] is True and listed["plumer-volumen"] is False

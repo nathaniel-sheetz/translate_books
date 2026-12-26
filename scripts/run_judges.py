@@ -102,6 +102,7 @@ os.environ.setdefault("TRANSFORMERS_VERBOSITY", "error")
 # trains a reader to skim stderr — which is where the real apply progress goes.
 logging.getLogger("huggingface_hub").setLevel(logging.ERROR)
 
+from src import activity  # noqa: E402
 from src.judges import (  # noqa: E402
     ScopeError,
     build_targets,
@@ -2339,7 +2340,10 @@ def main(argv: list[str] | None = None) -> int:
         logging.basicConfig(level=logging.DEBUG)
     _SHOW_SCHEMA = bool(getattr(args, "schema", False))
     _set_output_dir(args)
-    return _DISPATCH[args.command](args)
+    code = _DISPATCH[args.command](args)
+    if code == 0:
+        activity.record_cli(args, "review", skip=("profile", "status"))
+    return code
 
 
 if __name__ == "__main__":

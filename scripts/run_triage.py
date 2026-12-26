@@ -60,6 +60,7 @@ for _stream in (sys.stdout, sys.stderr):
 
 warnings.filterwarnings("ignore", message=r".*doesn't match a supported version.*")
 
+from src import activity  # noqa: E402
 from src.harness import state as hstate  # noqa: E402
 from src.triage import pass_ as triage  # noqa: E402
 
@@ -244,7 +245,7 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     try:
-        return {
+        code = {
             "status": _cmd_status,
             "prepare": _cmd_prepare,
             "fanout": _cmd_fanout,
@@ -252,6 +253,9 @@ def main(argv: list[str] | None = None) -> int:
         }[args.command](args)
     except ProjectNotFound as exc:
         return _print(exc.payload)
+    if code == 0:
+        activity.record_cli(args, "review", skip=("status",))
+    return code
 
 
 if __name__ == "__main__":

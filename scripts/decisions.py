@@ -40,6 +40,7 @@ for _stream in (sys.stdout, sys.stderr):
 
 warnings.filterwarnings("ignore", message=r".*doesn't match a supported version.*")
 
+from src import activity  # noqa: E402
 from src.decisions import decisions_dir  # noqa: E402
 from src.decisions import consolidate as dcons  # noqa: E402
 from src.decisions import scan as dscan  # noqa: E402
@@ -321,7 +322,10 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
-    return _DISPATCH[args.command](args)
+    code = _DISPATCH[args.command](args)
+    if code == 0:
+        activity.record_cli(args, "setup", skip=("proposals",))
+    return code
 
 
 if __name__ == "__main__":
