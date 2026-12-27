@@ -248,6 +248,7 @@ def test_a_later_chunk_s_first_paragraph_is_a_place(project):
     save_chunk(_chunk(f"{c3}_chunk_001", c3, "Sammy Jay screamed at him.\n\nPeter ran.", "y"),
                project / "chunks" / f"{c3}_chunk_001.json")
     anchors = [p["anchor"] for p in figures.paragraphs(project, c3)]
+    assert anchors.pop() == figures.HEADING_ANCHOR  # the place under the title, offered last
     assert "CHAPTER III. Up the Hill." not in anchors
     assert anchors == ["Peter climbed.", "Sammy Jay screamed at him.", "Peter ran."]
     place = figures.suggest_place(project, ["SAMMY JAY. A noisy fellow."])
@@ -415,3 +416,55 @@ def test_a_png_plate_keeps_its_extension(project, tmp_path):
     figures.import_figures(project, plates)
     fig = next(f for f in figures.load_plan(project)["figures"] if f["id"] == "owl")
     assert fig["image"] == "images/plate_owl.png"
+
+
+def _headpiece(project, chapter=C2, **extra):
+    """An uncaptioned picture in the plan, placed under its chapter's title."""
+    src = project / "headpiece.png"
+    src.write_bytes(b"png")
+    plates = project / "plates.json"
+    plates.write_text(json.dumps([{"name": "head", "image": "headpiece.png", "captions": []}]),
+                      encoding="utf-8")
+    assert figures.import_figures(project, plates)["unplaced"] == ["head"]
+    out = figures.set_fields(project, [{
+        "id": "head", "chapter_id": chapter, "anchor_en": figures.HEADING_ANCHOR,
+        "alt_en": "Cats", "alt_es": "Gatos", "status": "approved", **extra}])
+    assert out["refused"] == []
+
+
+def test_a_headpiece_goes_under_the_title_and_comes_out_again(project, realign_calls):
+    title = "CHAPTER II. Jenny Wren Arrives."
+    # The contents list carries the title too, and a paragraph opens with it.
+    source = f"Contents\n\n{title}\n\n16\n\n{EN1}\n\n{EN2}\n\n{title} So it was called.\n"
+    (project / "source.txt").write_text(source, encoding="utf-8")
+    _headpiece(project)
+    out = figures.apply(project)
+    assert out["status"] == "ok" and out["inserted"] == ["head"]
+    chunk = load_chunk(project / "chunks" / f"{K2}.json")
+    assert chunk.source_text == EN2.replace(
+        title, f"{title}\n\n[IMAGE:images/plate_head.png:Cats]")
+    assert chunk.translated_text == ES2.replace(
+        "Saltapared.\n\n", "Saltapared.\n\n[IMAGE:images/plate_head.png:Gatos]\n\n", 1)
+    assert "[CAPTION]" not in chunk.translated_text
+    assert (project / "source.txt").read_text(encoding="utf-8") == source.replace(
+        EN2, EN2.replace(title, f"{title}\n\n[IMAGE:images/plate_head.png:Cats]"))
+    assert realign_calls == [C2]
+
+    assert figures.remove(project, ["head"])["status"] == "ok"
+    assert load_chunk(project / "chunks" / f"{K2}.json").translated_text == ES2
+    assert (project / "source.txt").read_text(encoding="utf-8") == source
+
+
+def test_a_headpiece_whose_title_source_txt_lacks_is_refused(project):
+    (project / "source.txt").write_text(EN1, encoding="utf-8")
+    _headpiece(project)
+    out = figures.apply(project)
+    assert out["status"] == "error" and "source.txt" in out["refused"][0]["why"]
+    assert load_chunk(project / "chunks" / f"{K2}.json").source_text == EN2
+
+
+def test_a_chapter_keeps_its_name_when_a_picture_opens_it(project):
+    chunk = load_chunk(project / "chunks" / f"{K1}.json")
+    chunk.source_text = "[IMAGE:images/a.png:Cats]\n\n" + EN1
+    save_chunk(chunk, project / "chunks" / f"{K1}.json")
+    assert figures.chapter_list(project)[0]["heading"] == "CHAPTER I. Peter Goes Visiting."

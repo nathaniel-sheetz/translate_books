@@ -586,11 +586,19 @@
         return sel;
     }
 
+    /* A paragraph by its opening words; the place under the title by name. */
+    function placeName(anchor, text) {
+        return anchor === '@heading' ? fill(S.fig.under_title, { title: clip(text, 80) }) : clip(text, 110);
+    }
+
     function anchorSelect(f) {
+        var now = f.anchor_en === '@heading'
+            ? ((data.chapters.filter(function (c) { return c.chapter_id === f.chapter_id; })[0] || {}).heading || '')
+            : f.anchor_en;
         var sel = el('select', 'ibs-input');
         sel.setAttribute('aria-label', S.fig.after);
         sel.disabled = f.status === 'inserted';
-        sel.appendChild(new Option(clip(f.anchor_en, 110) || '—', f.anchor_en || ''));
+        sel.appendChild(new Option(placeName(f.anchor_en, now) || '—', f.anchor_en || ''));
         var filled = false;
         /* Filled on first focus: a chapter's paragraphs are fetched once. */
         sel.addEventListener('focus', function () {
@@ -599,10 +607,10 @@
             paragraphsFor(f.chapter_id).then(function (paras) {
                 sel.textContent = '';
                 if (!paras.some(function (p) { return p.anchor === f.anchor_en; })) {
-                    sel.appendChild(new Option(clip(f.anchor_en, 110) || '—', f.anchor_en || '', true, true));
+                    sel.appendChild(new Option(placeName(f.anchor_en, now) || '—', f.anchor_en || '', true, true));
                 }
                 paras.forEach(function (p) {
-                    sel.appendChild(new Option(clip(p.text, 110), p.anchor, false, p.anchor === f.anchor_en));
+                    sel.appendChild(new Option(placeName(p.anchor, p.text), p.anchor, false, p.anchor === f.anchor_en));
                 });
             });
         });

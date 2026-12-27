@@ -18,7 +18,8 @@ The plan lives in ``<project>/figures.json``, one entry per figure:
     alt_en/alt_es the short names for the image's alt text
     chapter_id    the chapter it goes in
     anchor_en     the opening of the English paragraph it goes after (unique in its
-                  chapter, and in source.txt)
+                  chapter, and in source.txt), or ``@heading`` for directly under the
+                  chapter's title (a headpiece)
     status        draft -> approved -> inserted (back to ``draft`` after a remove)
 
 Placement goes after a paragraph, never inside one. In the chunk, the English
@@ -48,6 +49,10 @@ from typing import Optional
 
 PLAN_FILE = "figures.json"
 PREFIX = "plate_"
+# ``anchor_en`` of a picture that goes directly under its chapter's title. A
+# title is no anchor by its words: the contents list repeats it, and a short one
+# ("Tinker") opens paragraphs too.
+HEADING_ANCHOR = "@heading"
 ANCHOR_CHARS = 120
 # The picture keeps its own format: the EPUB declares its media type from the
 # extension.
@@ -566,6 +571,16 @@ def _es_positions(translated: str, rows: list[dict]) -> dict[int, int]:
     return folded_pos
 
 
+def _heading_block(text: str) -> Optional[tuple[int, int, str]]:
+    """A chapter's title: its first block that is not an image or a caption."""
+    return next((b for b in blocks(text) if not b[2].startswith("[")), None)
+
+
+def _next_text(bs: list[tuple[int, int, str]], i: int) -> Optional[str]:
+    """The first block after ``bs[i]`` that is not an image or a caption, folded."""
+    return next((_fold(b[2]) for b in bs[i + 1:] if not b[2].startswith("[")), None)
+
+
 def _figure_block(fig: dict, side: str) -> str:
     alt = " ".join((fig.get(f"alt_{side}") or "").split()).replace("]", ")").replace(":", " -")
     caps = fig.get(f"captions_{side}") or []
@@ -592,11 +607,15 @@ def plan_insert(project_dir: Path, fig: dict, captions: bool = True) -> dict:
         return no(f"picture not found: {fig.get('src')}")
     chunks = [p for p in _chunk_paths(project_dir)
               if p.stem.rsplit("_chunk_", 1)[0] == fig["chapter_id"]]
+    under_title = fig["anchor_en"] == HEADING_ANCHOR
     hits = []
-    for p in chunks:
+    for p in chunks[:1] if under_title else chunks:
         c = _chunk_json(p)
-        for b in find_anchor(c.get("source_text") or "", fig["anchor_en"]):
-            hits.append((p, c, b))
+        text = c.get("source_text") or ""
+        found = [_heading_block(text)] if under_title else find_anchor(text, fig["anchor_en"])
+        hits += [(p, c, b) for b in found if b]
+    if under_title and not hits:
+        return no(f"{fig['chapter_id']} has no title to go under")
     if len(hits) != 1:
         return no(f"anchor_en opens {len(hits)} paragraphs in {fig['chapter_id']}; "
                   "it must open exactly one")
@@ -616,6 +635,13 @@ def plan_insert(project_dir: Path, fig: dict, captions: bool = True) -> dict:
     token = f"[IMAGE:{fig['image']}"
     if token in src or token in tgt:
         return no("the chunk already holds this image")
+    if under_title:
+        es_block = _heading_block(tgt)
+        if es_block is None:
+            return no("the translation has no title to go under")
+        bs = blocks(src)
+        return _planned(fig, path.stem, (en_start, en_end, en_block), es_block,
+                        source_next=_next_text(bs, [b[0] for b in bs].index(en_start)))
 
     # The Spanish side: the last Spanish sentence aligned to the English paragraph.
     rows = [r for r in _alignment_rows(project_dir, fig["chapter_id"])
@@ -639,11 +665,16 @@ def plan_insert(project_dir: Path, fig: dict, captions: bool = True) -> dict:
     es_block = next((b for b in blocks(tgt) if b[0] < last <= b[1]), None)
     if es_block is None:
         return no("could not find the Spanish paragraph")
+    return _planned(fig, path.stem, (en_start, en_end, en_block), es_block)
+
+
+def _planned(fig: dict, chunk_id: str, en_block: tuple, es_block: tuple, **extra) -> dict:
+    """A placed figure: after *en_block* and after *es_block*."""
     return {
-        "ok": True, "id": fid, "chunk_id": path.stem, "chapter_id": fig["chapter_id"],
-        "en_at": en_end, "es_at": es_block[1],
-        "en_context": en_block, "es_context": es_block[2],
-        "en_insert": _figure_block(fig, "en"), "es_insert": _figure_block(fig, "es"),
+        "ok": True, "id": fig["id"], "chunk_id": chunk_id, "chapter_id": fig["chapter_id"],
+        "en_at": en_block[1], "es_at": es_block[1],
+        "en_context": en_block[2], "es_context": es_block[2],
+        "en_insert": _figure_block(fig, "en"), "es_insert": _figure_block(fig, "es"), **extra,
     }
 
 
@@ -655,6 +686,19 @@ def _source_insert(source: str, anchor: str, block: str) -> tuple[str, Optional[
     hits = find_anchor(source, anchor)
     if len(hits) != 1:
         return source, f"anchor opens {len(hits)} paragraphs in source.txt"
+    return _insert(source, hits[0][1], block), None
+
+
+def _source_insert_heading(source: str, heading: str, after: Optional[str],
+                           block: str) -> tuple[str, Optional[str]]:
+    """Under the title in source.txt: the block that is exactly *heading* and is
+    followed by the chapter's own first paragraph (*after*). The contents list
+    holds the same words, followed by something else."""
+    bs, title = blocks(source), _fold(heading)
+    hits = [b for i, b in enumerate(bs)
+            if _fold(b[2]) == title and after and _next_text(bs, i) == after]
+    if len(hits) != 1:
+        return source, f"the title opens {len(hits)} chapters in source.txt"
     return _insert(source, hits[0][1], block), None
 
 
@@ -729,7 +773,11 @@ def apply(project_dir: Path, ids: Optional[list[str]] = None, dry_run: bool = Fa
     source = source_path.read_text(encoding="utf-8") if source_path.exists() else None
     if source is not None:
         for p in list(ok):
-            source, err = _source_insert(source, fig_by[p["id"]]["anchor_en"], p["en_insert"])
+            if fig_by[p["id"]]["anchor_en"] == HEADING_ANCHOR:
+                source, err = _source_insert_heading(source, p["en_context"], p["source_next"],
+                                                     p["en_insert"])
+            else:
+                source, err = _source_insert(source, fig_by[p["id"]]["anchor_en"], p["en_insert"])
             if err:
                 ok.remove(p)
                 refused.append({"ok": False, "id": p["id"], "why": err})
@@ -863,13 +911,14 @@ def chapter_list(project_dir: Path) -> list[dict]:
     """``[{chapter_id, heading}]`` in book order: the heading is the chunk's first block."""
     out = []
     for chapter, chunks in chapters_en(project_dir):
-        first = blocks(chunks[0][1]) if chunks else []
-        out.append({"chapter_id": chapter, "heading": first[0][2][:90] if first else chapter})
+        first = _heading_block(chunks[0][1]) if chunks else None
+        out.append({"chapter_id": chapter, "heading": first[2][:90] if first else chapter})
     return out
 
 
 def paragraphs(project_dir: Path, chapter_id: str) -> list[dict]:
-    """The chapter's English paragraphs a figure can follow: ``[{anchor, text}]``
+    """The chapter's English paragraphs a figure can follow: ``[{anchor, text}]``,
+    then the place under the title (last, so the first is still a paragraph)
     (images, captions and the heading left out; an anchor that would open more
     than one paragraph is left out too, since it could not be placed)."""
     out = []
@@ -886,6 +935,10 @@ def paragraphs(project_dir: Path, chapter_id: str) -> list[dict]:
                 if (n == 0 and k == 0) or blk.startswith("[") or seen[a] > 1:
                     continue
                 out.append({"anchor": a, "chunk_id": chunk_id, "text": blk[:400]})
+        title = _heading_block(chunks[0][1]) if chunks else None
+        if title:
+            out.append({"anchor": HEADING_ANCHOR, "chunk_id": chunks[0][0],
+                        "text": title[2][:400]})
     return out
 
 
