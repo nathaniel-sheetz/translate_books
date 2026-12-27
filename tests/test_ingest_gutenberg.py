@@ -550,3 +550,14 @@ class TestFindBookBody:
         assert "CHAPTER 3" in text
         assert "Transcriber's note" not in text
         assert "END OF THIS" not in text
+
+
+class TestUncaptionedPictures:
+    def test_a_picture_alone_in_a_styled_div_is_kept(self):
+        text = _convert(
+            '<div class="figcenter" style="width: 400px;">'
+            '<img src="images/illus010.png" alt="Two cats"></div><p>Text.</p>')
+        assert "[IMAGE:images/illus010.png:Two cats]" in text
+
+    def test_an_empty_styled_div_is_still_a_spacer(self):
+        assert _convert('<p>A.</p><div style="height: 4em;"> </div><p>B.</p>').strip() == "A.\n\nB."
