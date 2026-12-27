@@ -578,9 +578,15 @@
             sel.appendChild(new Option(clip(c.heading, 70), c.chapter_id, false, c.chapter_id === f.chapter_id));
         });
         sel.addEventListener('change', function () {
-            /* A new chapter needs a paragraph in it: take its first. */
+            /* A new chapter needs a place in it: under its title for a picture that
+               was under one, else after its first paragraph. */
             paragraphsFor(sel.value).then(function (paras) {
-                saveFigure(f.id, { chapter_id: sel.value, anchor_en: paras.length ? paras[0].anchor : '' });
+                var titled = f.anchor_en === '@heading' &&
+                    paras.some(function (p) { return p.anchor === '@heading'; });
+                saveFigure(f.id, {
+                    chapter_id: sel.value,
+                    anchor_en: titled ? '@heading' : paras.length ? paras[0].anchor : ''
+                });
             });
         });
         return sel;

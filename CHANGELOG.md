@@ -2,6 +2,20 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.96.0.0] - 2026-12-26
+
+### Added
+- **A picture can go directly under its chapter's title.** Set a figure's `anchor_en` to `@heading`, or choose "Under the title" on the board. It lands under the title in the English, the Spanish and `source.txt`. A chapter's number and its name count as one title even when they are separate blocks, and the title is found in `source.txt` when the splitter wrote it differently. Moving such a picture to another chapter keeps it under the title.
+
+### Changed
+- **Two pictures in the same place keep the plan's order**, under a title or after a paragraph. They used to come out reversed. A picture added later goes below the ones already there.
+- **The figures board checks `source.txt` too**, so a picture that `figures apply` would refuse shows its reason on the card instead of a normal preview.
+- The board names a chapter by its number and its name when they are separate blocks, and no longer offers the name as a paragraph to place a picture after.
+
+### Fixed
+- **The Gutenberg importer keeps a picture that has no caption** when it stands alone in a styled `<div>`. It was dropped as a spacer. Decorative pictures marked up the same way, such as drop capitals, now come in too, as they already did in a plain `<div>`.
+- A chapter that opens with a picture keeps its title in the board's chapter list, and the title is no longer offered as a paragraph.
+
 ## [0.95.0.0] - 2026-12-26
 
 ### Added
