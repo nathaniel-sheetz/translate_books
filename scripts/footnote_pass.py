@@ -63,6 +63,7 @@ warnings.filterwarnings("ignore", message=r".*doesn't match a supported version.
 os.environ.setdefault("HF_HUB_DISABLE_PROGRESS_BARS", "1")
 os.environ.setdefault("TRANSFORMERS_VERBOSITY", "error")
 
+from src import activity  # noqa: E402
 from src.footnote_pass import corpus as fp_corpus  # noqa: E402
 from src.footnote_pass import scan as fp_scan  # noqa: E402
 from src.footnote_pass import write as fp_write  # noqa: E402
@@ -506,7 +507,10 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     _set_output_dir(args)
-    return _DISPATCH[args.command](args)
+    code = _DISPATCH[args.command](args)
+    if code == 0:
+        activity.record_cli(args, "footnotes", skip=("verify",))
+    return code
 
 
 if __name__ == "__main__":

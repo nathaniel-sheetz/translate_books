@@ -66,6 +66,7 @@ for _stream in (sys.stdout, sys.stderr):
 
 warnings.filterwarnings("ignore", message=r".*doesn't match a supported version.*")
 
+from src import activity  # noqa: E402
 from src.book_review import judging, progress, review_dir  # noqa: E402
 from src.book_review import board as review_board  # noqa: E402
 from src.book_review import synthesize  # noqa: E402
@@ -747,7 +748,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
-    return {
+    code = {
         "status": _cmd_status,
         "judge": _cmd_judge,
         "signals": _cmd_signals,
@@ -764,6 +765,9 @@ def main(argv: list[str] | None = None) -> int:
         "findings-board": _cmd_findings_board,
         "findings-apply": _cmd_findings_apply,
     }[args.command](args)
+    if code == 0:
+        activity.record_cli(args, "review", skip=("status", "signals", "board", "findings-board"))
+    return code
 
 
 if __name__ == "__main__":

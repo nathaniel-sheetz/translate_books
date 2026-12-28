@@ -51,6 +51,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 # #4). Filter it before the import below triggers it.
 warnings.filterwarnings("ignore", message=r".*doesn't match a supported version.*")
 
+from src import activity
 from src.harness import flow, state
 from src.harness_guard import HarnessValidationError
 
@@ -1358,6 +1359,43 @@ def _log_command(args: argparse.Namespace, *, status: str, duration: float,
         pass
 
 
+# Commands that mean someone is working on the book, and what the library's Recent
+# section says about them (src/activity.py). Lookups (``status``, ``runs``, ``cost``)
+# and the rebuilds that get run over the whole library (``epub``, ``align``,
+# ``combine``) are left out on purpose. A new command counts only once it is here.
+_ACTIVITY_KINDS = {
+    "setup": "setup", "split": "setup", "style-guide": "setup", "style-rule": "setup",
+    "glossary": "setup", "address-map": "setup", "difficulty": "setup", "chunk": "setup",
+    "translate": "translation", "translate-prepare": "translation",
+    "translate-fanout": "translation", "translate-commit": "translation",
+    "retranslate": "translation", "archaisms": "translation",
+    "footnotes": "footnotes", "figures": "images", "captions": "images",
+    "quotes": "setup",
+    "sentence-edit": "editing", "chunk-edit": "editing",
+}
+_ACTIVITY_LOOKS = {("style-rule", "list"), ("figures", "status"), ("address-map", "precheck")}
+
+
+def _stamp_activity(args: argparse.Namespace, result: dict | None) -> None:
+    """Stamp the book as worked on, after a command in ``_ACTIVITY_KINDS`` succeeded.
+
+    A command can also report its failure in the result and still exit 0."""
+    kind = _ACTIVITY_KINDS.get(args.command)
+    if (kind is None or (args.command, getattr(args, "action", None)) in _ACTIVITY_LOOKS
+            or getattr(args, "dry_run", False) or getattr(args, "apply", None) is False
+            or (result or {}).get("dry_run") or (result or {}).get("error")
+            or (result or {}).get("status") == "error"):
+        return
+    # `setup --title` names its folder only in the result.
+    project = (result or {}).get("project_dir") or getattr(args, "project", None)
+    if not project:
+        return
+    try:
+        activity.record(state.resolve_project_dir(str(project)), activity.WORKING, kind)
+    except FileNotFoundError:
+        pass
+
+
 def _log_outside_edits(args: argparse.Namespace) -> None:
     """Log hand-edits to the book's style/glossary/address map before the
     command runs, so a commit's change-log row diffs against what was really
@@ -1412,6 +1450,8 @@ def main() -> None:
         _stamp_schema(args, payload)
         _log_command(args, status=("ok" if rc == 0 else f"exit_{rc}"), duration=elapsed,
                      result=payload)
+        if rc == 0:
+            _stamp_activity(args, payload)
         _write_output_artifact(args, payload)
         print(json.dumps(payload, indent=2, ensure_ascii=False))
         sys.exit(rc)
@@ -1423,6 +1463,7 @@ def main() -> None:
 
     _stamp_schema(args, result)
     _log_command(args, status="ok", duration=elapsed, result=result)
+    _stamp_activity(args, result)
     _write_output_artifact(args, result)
     print(json.dumps(result, indent=2, ensure_ascii=False))
 

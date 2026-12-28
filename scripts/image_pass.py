@@ -81,6 +81,7 @@ for _stream in (sys.stdout, sys.stderr):
     if hasattr(_stream, "reconfigure"):
         _stream.reconfigure(encoding="utf-8")
 
+from src import activity  # noqa: E402
 from src.image_pass import apply as ip_apply  # noqa: E402
 from src.image_pass import backfill as ip_backfill  # noqa: E402
 from src.image_pass import board as ip_board  # noqa: E402
@@ -1186,7 +1187,10 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     _set_output_dir(args)
-    return _DISPATCH[args.command](args)
+    code = _DISPATCH[args.command](args)
+    if code == 0 and getattr(args, "scans_command", None) != "status":
+        activity.record_cli(args, "images", skip=("inventory", "check", "board", "verify"))
+    return code
 
 
 if __name__ == "__main__":

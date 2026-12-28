@@ -452,3 +452,16 @@ def test_auto_apply_without_results_reports_an_error(project):
     result = action.auto_apply(project, Policy())
     assert result.status == "error"
     assert result.errors
+
+
+def test_the_nightly_pass_does_not_count_as_activity(project, budget):
+    """The library's Recent section is about the user, not the scheduled run."""
+    from src import activity
+
+    write_annotations(project, [_ann(sub_id="u1")])
+    before = activity.last_activity(project)
+    _reviewed(project, budget)
+    assert len(action.auto_apply(project, Policy()).applied) == 1
+
+    assert not (project / activity.ACTIVITY_FILE).exists()
+    assert activity.last_activity(project) == before

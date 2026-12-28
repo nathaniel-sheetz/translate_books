@@ -41,6 +41,7 @@ from src.annotations import (
     is_effectively_blank,
     load_active,
 )
+from src import activity
 from src import collection as collection_mod
 from src.harness import locks
 from src.harness import state as hstate
@@ -159,6 +160,71 @@ def _read_version() -> str:
 
 
 _VERSION = _read_version()
+
+
+# ============================================================================
+# Activity stamps (the library's Recent section, src/activity.py)
+# ============================================================================
+
+# Endpoint -> (lane, what), for the requests that mean someone is reading or
+# working on a book. Everything else is ignored: display settings, previews and
+# estimates, the archive toggle, and the rebuilds (combine, align, EPUB).
+_ACTIVITY_ENDPOINTS = {
+    **dict.fromkeys(("save_annotation", "remove_annotation"), (activity.READING, "annotation")),
+    **dict.fromkeys(("mark_reviewed", "unmark_reviewed"), (activity.READING, "read")),
+    "set_bookmark": (activity.READING, "bookmark"),
+    **dict.fromkeys(
+        ("save_correction", "apply_corrections", "dismiss_save_check", "remove_text",
+         "sentence_retranslate", "sentence_replace", "save_chunk_edit"),
+        (activity.READING, "correction")),
+    **dict.fromkeys(
+        ("setup_save_style_guide", "setup_save_light_style_guide", "setup_style_guide_fallback",
+         "setup_extract_candidates", "setupsave_glossary", "setup_save_style_rule",
+         "setup_remove_style_rule", "setup_questions_generate", "setup_style_guide_generate",
+         "setup_glossary_generate", "project_config_save", "project_ingest",
+         "project_ingest_gutenberg", "project_ingest_epub", "project_split",
+         "project_chunk_all", "project_chapter_rechunk"),
+        (activity.WORKING, "setup")),
+    **dict.fromkeys(
+        ("project_chunk_translate", "project_translate_realtime", "project_translate_batch",
+         "batch_api_submit", "batch_api_retrieve_job"),
+        (activity.WORKING, "translation")),
+    **dict.fromkeys(
+        ("project_review_run_coded", "project_review_run_judges", "book_review_selection",
+         "book_review_approve", "findings_board_choices", "findings_board_approve",
+         "project_chunk_evaluation_feedback", "project_ignored_terms_add",
+         "project_ignored_terms_remove"),
+        (activity.WORKING, "review")),
+    **dict.fromkeys(("review_inbox_apply", "review_inbox_reject", "review_inbox_unreject"),
+                    (activity.WORKING, "annotations")),
+    **dict.fromkeys(("quotations_choices", "quotations_approve", "quotation_footnotes_choices",
+                     "quotation_footnotes_approve"), (activity.WORKING, "quotations")),
+    **dict.fromkeys(("image_board_feedback", "image_board_scans", "figures_board_save",
+                     "project_fetch_missing_images"), (activity.WORKING, "images")),
+    **dict.fromkeys(("save_translator_note", "save_about_book", "save_site_metadata"),
+                    (activity.WORKING, "publishing")),
+}
+
+
+@app.after_request
+def _stamp_activity(response):
+    """Note that the user just read or worked on a book. Never fails the request.
+
+    Opening a page is not work, so an endpoint that also answers GET stamps only
+    on its writes."""
+    entry = _ACTIVITY_ENDPOINTS.get(request.endpoint or "")
+    if entry is None or request.method in ("GET", "HEAD") or response.status_code >= 400:
+        return response
+    try:
+        project_id = (request.view_args or {}).get("project_id")
+        if project_id is None:
+            body = request.get_json(silent=True)
+            project_id = body.get("project_id") if isinstance(body, dict) else None
+        if project_id and _safe_id(str(project_id)):
+            activity.record(_resolve_project_dir(str(project_id)), *entry)
+    except Exception:  # noqa: BLE001 - the work is done; only its stamp is lost
+        app.logger.warning("activity stamp failed", exc_info=True)
+    return response
 
 
 # ============================================================================
@@ -1325,6 +1391,17 @@ def create_project():
 _LIBRARY_STATUS_ORDER = ("needs_review", "needs_translation", "pending", "complete", "archived")
 
 
+def _activity_label(book_activity: dict, now: datetime, t: dict) -> str:
+    """What put a book in Recent, e.g. "Reading · today"."""
+    at, lane, what = activity.newest(book_activity)
+    kinds = t["activity_kinds"]
+    kind = kinds["reading"] if lane == activity.READING else kinds.get(what, kinds["other"])
+    days = max(0, (now.date() - at.date()).days)
+    when = (t["activity_today"] if days == 0 else t["activity_yesterday"] if days == 1
+            else t["activity_days_ago"].format(n=days))
+    return f"{kind} · {when}"
+
+
 @app.route("/read/")
 def reader_projects():
     """List available projects with status dashboard."""
@@ -1351,7 +1428,10 @@ def reader_projects():
     by_id = {card["id"]: card for card in projects}
     collections = _library_collections()
     collection_cards = [
-        build_collection_card(coll.path, [by_id[s] for s in coll.member_slugs if s in by_id])
+        # With its works listed on their own, a collection ranks on its own activity
+        # only; otherwise one action would put the same book in Recent twice.
+        build_collection_card(coll.path, [by_id[s] for s in coll.member_slugs if s in by_id],
+                              members_count_as_activity=not show_works)
         for coll in collections
     ]
     hidden = set() if show_works else {s for coll in collections for s in coll.member_slugs}
@@ -1376,10 +1456,19 @@ def reader_projects():
     order = {s: i for i, s in enumerate(_LIBRARY_STATUS_ORDER)}
     view.sort(key=lambda p: (order.get(p["status"], len(order)), fold(p["display_title"])))
 
+    # The books in use go first, in a section of their own; the rest keep that order.
+    now = datetime.now()
+    recent = activity.pick_recent(view, now=now)
+    for p in recent:
+        p["recent_label"] = _activity_label(p["activity"], now, t)
+    in_recent = {id(p) for p in recent}
+    view = recent + [p for p in view if id(p) not in in_recent]
+
     return render_template(
         "reader.html",
         mode="projects",
         projects=view,
+        recent_count=len(recent),
         t=t,
         lang=lang,
         reader_ui_version=_get_reader_ui_version(),

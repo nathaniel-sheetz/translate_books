@@ -10,6 +10,7 @@ chapters, blank footnote marks). Complete and archived books carry no badges.
 from __future__ import annotations
 
 import json
+from datetime import datetime, timedelta
 
 import pytest
 
@@ -1125,3 +1126,165 @@ def test_books_needing_work_come_first_then_by_title(client, card_project):
     assert order == ["needs_review", "needs_review", "needs_translation", "complete"]
     # Accents fold for sorting: "Ábaco" files under A, ahead of "Card Project".
     assert titles == ["Ábaco", "Card Project", "Zebra", "Aardvark"]
+
+
+# ── 17. The Recent section ───────────────────────────────────────────────────
+
+def _hours_ago(hours):
+    return (datetime.now() - timedelta(hours=hours)).isoformat(timespec="seconds")
+
+
+def _stamp(proj, lane, what, hours):
+    (proj / "activity.json").write_text(
+        json.dumps({lane: {"at": _hours_ago(hours), "what": what}}), encoding="utf-8")
+
+
+@pytest.fixture
+def shelf(card_project):
+    """Eight books: cardproj and b0..b6 ("Title 0".."Title 6"), none with activity."""
+    import web_ui.app as app_module
+    books = [_sibling(card_project, f"b{i}", f"Title {i}") for i in range(7)]
+    app_module._NESTED_PROJECT_CACHE.clear()
+    clear_card_cache()
+    return books
+
+
+def _titles(html):
+    return [h.split("<")[0] for h in _grid(html).split('<h2 class="card-title">')[1:]]
+
+
+def test_recent_books_move_to_the_top_and_the_rest_keep_their_order(client, shelf):
+    _stamp(shelf[5], "reading", "read", 1)
+    _stamp(shelf[2], "working", "images", 0)
+    client.set_cookie("reader_lang", "en")
+    html = client.get("/read/").data.decode("utf-8")
+    assert _titles(html) == ["Title 2", "Title 5", "Card Project", "Title 0", "Title 1",
+                             "Title 3", "Title 4", "Title 6"]
+    grid = _grid(html)
+    assert grid.count('data-section="recent"') == 3      # the heading and two cards
+    assert grid.index(">Recent<") < grid.index("Title 2") < grid.index(">All other books<") \
+        < grid.index("Card Project")
+    assert "Images · " in grid and "Reading · " in grid
+
+
+def test_recent_section_in_spanish(client, shelf):
+    _stamp(shelf[5], "reading", "read", 24 * 3)
+    client.set_cookie("reader_lang", "es")
+    grid = _grid(client.get("/read/").data.decode("utf-8"))
+    assert ">Recientes<" in grid and ">Los demás libros<" in grid
+    assert "Lectura · hace 3 días" in grid
+
+
+def test_no_section_without_activity_or_in_a_small_library(client, card_project, shelf):
+    assert "library-section" not in _grid(client.get("/read/").data.decode("utf-8"))
+    import shutil
+    for book in shelf[4:]:
+        shutil.rmtree(book)
+    _stamp(shelf[0], "reading", "read", 1)
+    assert "library-section" not in _grid(client.get("/read/").data.decode("utf-8"))
+
+
+def test_a_new_stamp_reaches_a_cached_card(client, shelf):
+    client.get("/read/")
+    assert client.post("/api/reviewed/b3/chapter_01").status_code == 200
+    assert _titles(client.get("/read/").data.decode("utf-8"))[0] == "Title 3"
+
+
+def test_every_work_kind_has_a_label_in_both_languages():
+    from src.activity import WORK_KINDS
+    from web_ui.i18n import get_strings
+    for lang in ("en", "es"):
+        assert set(get_strings(lang)["activity_kinds"]) == {"reading", *WORK_KINDS}
+
+
+def test_stamped_endpoints_exist_and_use_known_kinds():
+    from src.activity import READING, WORK_KINDS
+    from web_ui.app import _ACTIVITY_ENDPOINTS
+    writes = {r.endpoint for r in app.url_map.iter_rules() if r.methods & {"POST", "PATCH", "DELETE"}}
+    assert set(_ACTIVITY_ENDPOINTS) <= writes
+    assert {what for lane, what in _ACTIVITY_ENDPOINTS.values() if lane != READING} <= set(WORK_KINDS)
+
+
+def _stamps_of(proj):
+    path = proj / "activity.json"
+    return json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+
+
+def test_annotating_stamps_the_book_as_read(client, card_project):
+    resp = client.post("/api/annotation", json={
+        "project_id": "cardproj", "chapter_id": "chapter_01", "es_idx": 0, "type": "flag"})
+    assert resp.status_code == 200
+    assert _stamps_of(card_project)["reading"]["what"] == "annotation"
+
+
+def test_settings_archiving_and_refused_requests_do_not_stamp(client, card_project):
+    client.post("/api/set-library-view", json={"view": "cards"})
+    assert client.patch("/api/project/cardproj/archived", json={"archived": True}).status_code == 200
+    assert client.post("/api/annotation", json={"project_id": "cardproj"}).status_code == 400
+    assert client.post("/api/bookmark/cardproj", json={"chapter_id": "nope", "es_idx": 0}).status_code == 404
+    assert _stamps_of(card_project) == {}
+
+
+def test_marking_a_finding_and_ignoring_a_word_count_as_review(client, card_project):
+    _blacklist_finding(card_project)
+    stamp = card_project / "activity.json"
+    term = {"term": "negro", "eval_name": "dictionary"}
+    for method, path, body in (
+        ("POST", "evaluations/chapter_01_chunk_000/feedback",
+         {"eval_name": "blacklist", "issue_index": 0, "feedback_type": "false_positive"}),
+        ("POST", "ignored-terms", term),
+        ("DELETE", "ignored-terms", term),
+    ):
+        stamp.unlink(missing_ok=True)
+        resp = client.open(f"/api/project/cardproj/{path}", method=method, json=body)
+        assert resp.status_code == 200, resp.get_data(as_text=True)
+        assert _stamps_of(card_project)["working"]["what"] == "review"
+
+
+@pytest.mark.parametrize("sent", [
+    {"json": ["cardproj"]},
+    {"json": {"project_id": 7}},
+    {"json": {"project_id": "../cardproj"}},
+    {"json": {"project_id": "no-such-book"}},
+    {"data": "{broken", "content_type": "application/json"},
+    {"data": "project_id=cardproj"},
+])
+def test_the_hook_ignores_a_request_that_names_no_book(card_project, sent):
+    """Run on its own, with a good response: the endpoints refuse most of these first."""
+    import web_ui.app as app_module
+    good = app.response_class("ok")
+    with app.test_request_context("/api/annotation", method="POST", **sent):
+        assert app_module._stamp_activity(good) is good
+    assert _stamps_of(card_project) == {}
+    assert not list(card_project.parent.parent.rglob("activity.json"))
+
+
+# Writes that say nothing about someone working on a book.
+_NOT_ACTIVITY = {
+    # display settings
+    "set_language", "set_library_view", "set_review_types", "set_show_works",
+    "set_status_filter", "set_ui_version", "update_project_archived",
+    # previews, estimates, and prompts to copy
+    "project_split_preview", "project_translate_cost_estimate", "setup_glossary_prompt",
+    "setup_questions_prompt", "setup_style_guide_prompt",
+    # rebuilds and re-checks
+    "build_epub_route", "project_align", "project_combine", "project_chunk_evaluation_rerun",
+    "setup_text_features_rescan",
+    # small marks and bookkeeping
+    "batch_api_check_job", "batch_api_delete_job", "clear_bookmark", "post_edit_tag",
+    "project_judges_pin_cli", "project_recommendation_favorite", "update_chapter_manifest_label",
+    # the book has nothing in it until an ingest, which stamps
+    "create_project",
+    # one chunk's judge, and the second pass alone, which is in TODOS.md
+    "project_chunk_evaluation_llm_judge", "project_review_adjudicate_editorial",
+}
+
+
+def test_every_write_endpoint_is_stamped_or_left_out_on_purpose():
+    """A new endpoint fails here until it is in one list: does using it mean
+    someone is reading or working on the book?"""
+    from web_ui.app import _ACTIVITY_ENDPOINTS
+    writes = {r.endpoint for r in app.url_map.iter_rules()
+              if r.methods & {"POST", "PUT", "PATCH", "DELETE"}}
+    assert writes == set(_ACTIVITY_ENDPOINTS) | _NOT_ACTIVITY
+    assert not set(_ACTIVITY_ENDPOINTS) & _NOT_ACTIVITY

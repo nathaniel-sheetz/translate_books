@@ -763,3 +763,19 @@ def test_commons_pictures_are_found_cut_whole_and_credited(book, monkeypatch):
     prov = figures.load_plan(book)["figures"][0]["provenance"]
     assert prov["kind"] == "commons" and prov["url"].endswith("Mirror_plate.tif")
     assert prov["attribution"] == "A. Artist, CC BY 4.0, via Wikimedia Commons"
+
+
+def test_the_scans_board_counts_as_work_only_when_it_saves(cut_book, monkeypatch):
+    import web_ui.app as webapp
+
+    monkeypatch.setattr(webapp, "_resolve_project_dir", lambda pid: cut_book.parent / pid)
+    webapp.app.config["TESTING"] = True
+    stamp = cut_book / "activity.json"
+    url = "/api/project/pollyanna/image-pass/scans"
+    with webapp.app.test_client() as client:
+        assert client.get(url).status_code == 200
+        assert client.post(url, json={"action": "nope"}).status_code == 400
+        assert not stamp.exists()
+        done = client.post(url, json={"action": "pick", "plate": "mirror", "source": "small"})
+        assert done.status_code == 200
+    assert json.loads(stamp.read_text(encoding="utf-8"))["working"]["what"] == "images"

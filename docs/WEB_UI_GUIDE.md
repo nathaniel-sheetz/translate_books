@@ -938,6 +938,12 @@ Served at `/read/<project_id>/<chapter>`. Separate from the dashboard — uses s
 - `/read/<id>` — chapter list with badges (annotation counts, confidence, reviewed status); beside the title, a go-to-bookmark icon when the book has one and a `⋮` menu to Recommendations, Images and the Dashboard
 - `/read/<id>/<chapter>` — reading view with prev/next chapter navigation
 
+### Recent books
+
+`/read/` opens on a **Recent** section: up to five books, newest first, each saying why it is there ("Reading · today", "Images · yesterday"). Two of the places are held for the books read most recently (within 30 days), so a batch over many books cannot push out the one being read. A book in Recent is not repeated below, archived books never appear, and a library of five books or fewer has no such section. The status filter applies to it as well.
+
+What counts is what someone did on purpose: marking a chapter read, annotating, bookmarking or correcting in the reader, saving on the dashboard or a board, and the working steps of the scripts behind the skills. Lookups (`status`), library-wide rebuilds (`epub`, `align`, `combine`) and the [nightly pass](NIGHTLY_PASS.md) do not count. Each action stamps `projects/<slug>/activity.json` (see `src/activity.py`), which is safe to delete. A book with no stamp yet ranks by its reviewed chapters, its bookmark, its last pipeline stage and its last applied correction.
+
 ### Reading View
 
 Sentences are displayed as a vertical list of Spanish text. Tap any sentence to open the bottom sheet showing:

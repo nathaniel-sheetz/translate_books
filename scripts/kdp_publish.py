@@ -62,6 +62,7 @@ for _stream in (sys.stdout, sys.stderr):
 # import time so it can't corrupt the JSON an agent parses.
 warnings.filterwarnings("ignore", message=r".*doesn't match a supported version.*")
 
+from src import activity  # noqa: E402
 from src.kdp import load_defaults, work_dir  # noqa: E402
 
 _OUTPUT_DIR: Path | None = None
@@ -458,7 +459,10 @@ def main(argv: list[str] | None = None) -> int:
     _COMMAND = args.command
     payload = _COMMANDS[args.command](args, project_dir)
     _emit(payload)
-    return 0 if payload.get("status") in ("ok", "applied", "dry_run") else 1
+    ok = payload.get("status") in ("ok", "applied", "dry_run")
+    if ok:
+        activity.record_cli(args, "publishing", skip=("check", "verify-epub"))
+    return 0 if ok else 1
 
 
 if __name__ == "__main__":
