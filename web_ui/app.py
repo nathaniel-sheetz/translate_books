@@ -191,13 +191,15 @@ _ACTIVITY_ENDPOINTS = {
         (activity.WORKING, "translation")),
     **dict.fromkeys(
         ("project_review_run_coded", "project_review_run_judges", "book_review_selection",
-         "book_review_approve", "findings_board_choices", "findings_board_approve"),
+         "book_review_approve", "findings_board_choices", "findings_board_approve",
+         "project_chunk_evaluation_feedback", "project_ignored_terms_add",
+         "project_ignored_terms_remove"),
         (activity.WORKING, "review")),
     **dict.fromkeys(("review_inbox_apply", "review_inbox_reject", "review_inbox_unreject"),
                     (activity.WORKING, "annotations")),
     **dict.fromkeys(("quotations_choices", "quotations_approve", "quotation_footnotes_choices",
                      "quotation_footnotes_approve"), (activity.WORKING, "quotations")),
-    **dict.fromkeys(("image_board_feedback", "figures_board_save",
+    **dict.fromkeys(("image_board_feedback", "image_board_scans", "figures_board_save",
                      "project_fetch_missing_images"), (activity.WORKING, "images")),
     **dict.fromkeys(("save_translator_note", "save_about_book", "save_site_metadata"),
                     (activity.WORKING, "publishing")),
@@ -206,9 +208,12 @@ _ACTIVITY_ENDPOINTS = {
 
 @app.after_request
 def _stamp_activity(response):
-    """Note that the user just read or worked on a book. Never fails the request."""
+    """Note that the user just read or worked on a book. Never fails the request.
+
+    Opening a page is not work, so an endpoint that also answers GET stamps only
+    on its writes."""
     entry = _ACTIVITY_ENDPOINTS.get(request.endpoint or "")
-    if entry is None or response.status_code >= 400:
+    if entry is None or request.method in ("GET", "HEAD") or response.status_code >= 400:
         return response
     try:
         project_id = (request.view_args or {}).get("project_id")

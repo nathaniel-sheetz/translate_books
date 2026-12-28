@@ -1370,17 +1370,21 @@ _ACTIVITY_KINDS = {
     "translate-fanout": "translation", "translate-commit": "translation",
     "retranslate": "translation", "archaisms": "translation",
     "footnotes": "footnotes", "figures": "images", "captions": "images",
+    "quotes": "setup",
     "sentence-edit": "editing", "chunk-edit": "editing",
 }
 _ACTIVITY_LOOKS = {("style-rule", "list"), ("figures", "status"), ("address-map", "precheck")}
 
 
 def _stamp_activity(args: argparse.Namespace, result: dict | None) -> None:
-    """Stamp the book as worked on, after a command in ``_ACTIVITY_KINDS`` succeeded."""
+    """Stamp the book as worked on, after a command in ``_ACTIVITY_KINDS`` succeeded.
+
+    A command can also report its failure in the result and still exit 0."""
     kind = _ACTIVITY_KINDS.get(args.command)
     if (kind is None or (args.command, getattr(args, "action", None)) in _ACTIVITY_LOOKS
             or getattr(args, "dry_run", False) or getattr(args, "apply", None) is False
-            or (result or {}).get("dry_run")):
+            or (result or {}).get("dry_run") or (result or {}).get("error")
+            or (result or {}).get("status") == "error"):
         return
     # `setup --title` names its folder only in the result.
     project = (result or {}).get("project_dir") or getattr(args, "project", None)

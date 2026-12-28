@@ -1223,3 +1223,68 @@ def test_settings_archiving_and_refused_requests_do_not_stamp(client, card_proje
     assert client.post("/api/annotation", json={"project_id": "cardproj"}).status_code == 400
     assert client.post("/api/bookmark/cardproj", json={"chapter_id": "nope", "es_idx": 0}).status_code == 404
     assert _stamps_of(card_project) == {}
+
+
+def test_marking_a_finding_and_ignoring_a_word_count_as_review(client, card_project):
+    _blacklist_finding(card_project)
+    stamp = card_project / "activity.json"
+    term = {"term": "negro", "eval_name": "dictionary"}
+    for method, path, body in (
+        ("POST", "evaluations/chapter_01_chunk_000/feedback",
+         {"eval_name": "blacklist", "issue_index": 0, "feedback_type": "false_positive"}),
+        ("POST", "ignored-terms", term),
+        ("DELETE", "ignored-terms", term),
+    ):
+        stamp.unlink(missing_ok=True)
+        resp = client.open(f"/api/project/cardproj/{path}", method=method, json=body)
+        assert resp.status_code == 200, resp.get_data(as_text=True)
+        assert _stamps_of(card_project)["working"]["what"] == "review"
+
+
+@pytest.mark.parametrize("sent", [
+    {"json": ["cardproj"]},
+    {"json": {"project_id": 7}},
+    {"json": {"project_id": "../cardproj"}},
+    {"json": {"project_id": "no-such-book"}},
+    {"data": "{broken", "content_type": "application/json"},
+    {"data": "project_id=cardproj"},
+])
+def test_the_hook_ignores_a_request_that_names_no_book(card_project, sent):
+    """Run on its own, with a good response: the endpoints refuse most of these first."""
+    import web_ui.app as app_module
+    good = app.response_class("ok")
+    with app.test_request_context("/api/annotation", method="POST", **sent):
+        assert app_module._stamp_activity(good) is good
+    assert _stamps_of(card_project) == {}
+    assert not list(card_project.parent.parent.rglob("activity.json"))
+
+
+# Writes that say nothing about someone working on a book.
+_NOT_ACTIVITY = {
+    # display settings
+    "set_language", "set_library_view", "set_review_types", "set_show_works",
+    "set_status_filter", "set_ui_version", "update_project_archived",
+    # previews, estimates, and prompts to copy
+    "project_split_preview", "project_translate_cost_estimate", "setup_glossary_prompt",
+    "setup_questions_prompt", "setup_style_guide_prompt",
+    # rebuilds and re-checks
+    "build_epub_route", "project_align", "project_combine", "project_chunk_evaluation_rerun",
+    "setup_text_features_rescan",
+    # small marks and bookkeeping
+    "batch_api_check_job", "batch_api_delete_job", "clear_bookmark", "post_edit_tag",
+    "project_judges_pin_cli", "project_recommendation_favorite", "update_chapter_manifest_label",
+    # the book has nothing in it until an ingest, which stamps
+    "create_project",
+    # one chunk's judge, and the second pass alone, which is in TODOS.md
+    "project_chunk_evaluation_llm_judge", "project_review_adjudicate_editorial",
+}
+
+
+def test_every_write_endpoint_is_stamped_or_left_out_on_purpose():
+    """A new endpoint fails here until it is in one list: does using it mean
+    someone is reading or working on the book?"""
+    from web_ui.app import _ACTIVITY_ENDPOINTS
+    writes = {r.endpoint for r in app.url_map.iter_rules()
+              if r.methods & {"POST", "PUT", "PATCH", "DELETE"}}
+    assert writes == set(_ACTIVITY_ENDPOINTS) | _NOT_ACTIVITY
+    assert not set(_ACTIVITY_ENDPOINTS) & _NOT_ACTIVITY

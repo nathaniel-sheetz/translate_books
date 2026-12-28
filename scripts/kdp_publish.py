@@ -461,7 +461,7 @@ def main(argv: list[str] | None = None) -> int:
     _emit(payload)
     ok = payload.get("status") in ("ok", "applied", "dry_run")
     if ok:
-        activity.record_cli(args, "publishing", skip=("verify-epub",))
+        activity.record_cli(args, "publishing", skip=("check", "verify-epub"))
     return 0 if ok else 1
 
 

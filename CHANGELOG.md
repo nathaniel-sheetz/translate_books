@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.97.0.0] - 2026-12-28
+
+### Added
+- **The library opens with the books in use.** A Recent section at the top holds up to five books, newest first, each saying why it is there ("Reading · today", "Images · yesterday"). Two places are kept for the books read most recently, within 30 days, so a batch over many books can't push them out. The other books keep their order below. Archived books never appear in it, and a library of five books or fewer has no such section.
+- **Each book remembers when it was last read or worked on**, in `activity.json` in its folder. Marking a chapter read, annotating, bookmarking and correcting count as reading. Saving on the dashboard or a board, marking findings, ignoring words, and the working steps of the scripts count as work. Lookups, dry runs, failed commands, library-wide rebuilds and the nightly pass don't. The file is safe to delete, and a book without one ranks by its reviewed chapters, bookmark, last pipeline stage and last applied correction.
+
 ## [0.96.0.0] - 2026-12-26
 
 ### Added

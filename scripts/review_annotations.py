@@ -323,7 +323,7 @@ def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     code = _DISPATCH[args.command](args)
     if code == 0:
-        activity.record_cli(args, "annotations", skip=())
+        activity.record_cli(args, "annotations")
     return code
 
 

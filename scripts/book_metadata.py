@@ -304,7 +304,8 @@ def main(argv: list[str] | None = None) -> int:
     failed = payload.get("ok") is False or bool(payload.get("error")) or (
         args.command == "apply" and bool(payload.get("errors")))
     if not failed:
-        activity.record_cli(args, "publishing", skip=("status", "verify"))
+        activity.record_cli(args, "publishing", skip=(
+            "status", "facts", "notes", "changes", "source-diff", "check", "verify"))
     return 1 if failed else 0
 
 

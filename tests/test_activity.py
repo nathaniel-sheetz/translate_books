@@ -63,6 +63,8 @@ def test_record_never_creates_a_book_and_never_raises(tmp_path, book, monkeypatc
     ({"command": "status"}, False),
     ({"command": "apply", "dry_run": True}, False),
     ({"command": "apply", "yes": False}, False),
+    ({"command": "fanout", "estimate": True}, False),
+    ({"command": "fanout", "estimate": False}, True),
 ])
 def test_record_cli_counts_work_and_not_looks(book, extra, stamped):
     activity.record_cli(argparse.Namespace(project=str(book), **extra), "review", skip=("status",))
@@ -111,6 +113,7 @@ def test_working_falls_back_only_until_the_first_stamp(book):
     ("activity.json", "[]"), ("activity.json", '{"reading": "x", "working": {"at": 5}}'),
     ("reviewed.json", '{"chapter_01": true, "chapter_02": "soon"}'),
     ("bookmark.json", "nope"), ("pipeline_state.json", '{"updated_at": null}'),
+    ("reviewed.json", '{"chapter_01": "0001-01-01T00:00:00+14:00"}'),
 ])
 def test_damaged_files_read_as_no_activity(book, name, text):
     (book / name).write_text(text, encoding="utf-8")
@@ -184,10 +187,14 @@ def _harness(monkeypatch, book, argv, result):
     (["status"], {}, None),
     (["captions"], {}, None),
     (["captions", "--apply"], {}, "images"),
+    (["quotes"], {}, None),
+    (["quotes", "--apply"], {}, "setup"),
     (["retranslate", "--chapters", "1"], {"dry_run": True}, None),
     (["translate", "--yes"], {"exit_code": 0}, "translation"),
     (["translate", "--yes"], {"exit_code": 1}, None),
     (["epub"], {"exit_code": 0}, None),
+    (["translate-commit"], {"error": "no drafts"}, None),
+    (["translate-commit"], {"status": "error"}, None),
 ])
 def test_harness_stamps_work_only(book, monkeypatch, argv, result, what):
     _harness(monkeypatch, book, argv, result)
@@ -225,3 +232,25 @@ def test_each_script_stamps_when_a_step_succeeds(book, monkeypatch, module, comm
     code["value"] = 0
     script.main([command, "--project", str(book)])
     assert _stamps(book)["working"]["what"] == what
+
+
+@pytest.mark.parametrize("module, argv, stamped", [
+    ("book_metadata", ["facts"], False),
+    ("book_metadata", ["notes"], False),
+    ("book_metadata", ["changes"], False),
+    ("book_metadata", ["source-diff", "--against", "x.txt"], False),
+    ("book_metadata", ["check"], False),
+    ("book_metadata", ["apply", "--dry-run"], False),
+    ("book_metadata", ["apply"], True),
+    ("kdp_publish", ["check"], False),
+    ("kdp_publish", ["apply"], True),
+])
+def test_publishing_scripts_stamp_writes_and_not_reports(book, monkeypatch, module, argv, stamped):
+    import importlib
+    script = importlib.import_module(f"scripts.{module}")
+    monkeypatch.setitem(script._COMMANDS, argv[0], lambda args, project_dir: {"status": "ok"})
+    # main() points these at the book; put them back for the next test.
+    monkeypatch.setattr(script, "_OUTPUT_DIR", None)
+    monkeypatch.setattr(script, "_COMMAND", None)
+    assert script.main([*argv, "--project", str(book)]) == 0
+    assert _stamps(book).get("working", {}).get("what") == ("publishing" if stamped else None)

@@ -48,8 +48,8 @@ READING_SLOTS = 2
 READING_HOLD = timedelta(days=30)
 
 # The server answers on several threads, and a stamp is a read-modify-write.
-# Two *processes* can still race; the loser's stamp is one of two made in the
-# same instant, which the Recent section can live without.
+# Two *processes* can still race: a stamp made in the same instant can be lost,
+# or can drop the other lane's. The Recent section can live without either.
 _WRITE_LOCK = threading.Lock()
 
 
@@ -67,9 +67,11 @@ def _parse(value: Any) -> Optional[datetime]:
         return None
     try:
         at = datetime.fromisoformat(value)
-    except ValueError:
+        # Windows cannot convert dates before 1970; one bad file must not take
+        # the whole library page down.
+        return at.astimezone().replace(tzinfo=None) if at.tzinfo else at
+    except (ValueError, OverflowError, OSError):
         return None
-    return at.astimezone().replace(tzinfo=None) if at.tzinfo else at
 
 
 def record(project_dir: Path, lane: str, what: str) -> None:
@@ -97,12 +99,14 @@ def record_cli(args: Any, what: str, *, skip: Iterable[str] = ()) -> None:
     """Stamp the book a script just worked on, from its parsed arguments.
 
     Call it after the command succeeded. ``skip`` names the subcommands that only
-    look. A dry run, or a ``--yes`` gate that was not confirmed, only looks too.
+    look. A dry run, an ``--estimate``, or a ``--yes`` gate that was not
+    confirmed, only looks too.
     """
     try:
         project = getattr(args, "project", None)
         if (not project or getattr(args, "command", None) in skip
-                or getattr(args, "dry_run", False) or getattr(args, "yes", None) is False):
+                or getattr(args, "dry_run", False) or getattr(args, "estimate", False)
+                or getattr(args, "yes", None) is False):
             return
         from src.collection import resolve_book_or_collection
 
