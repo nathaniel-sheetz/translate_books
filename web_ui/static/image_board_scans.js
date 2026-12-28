@@ -578,19 +578,33 @@
             sel.appendChild(new Option(clip(c.heading, 70), c.chapter_id, false, c.chapter_id === f.chapter_id));
         });
         sel.addEventListener('change', function () {
-            /* A new chapter needs a paragraph in it: take its first. */
+            /* A new chapter needs a place in it: under its title for a picture that
+               was under one, else after its first paragraph. */
             paragraphsFor(sel.value).then(function (paras) {
-                saveFigure(f.id, { chapter_id: sel.value, anchor_en: paras.length ? paras[0].anchor : '' });
+                var titled = f.anchor_en === '@heading' &&
+                    paras.some(function (p) { return p.anchor === '@heading'; });
+                saveFigure(f.id, {
+                    chapter_id: sel.value,
+                    anchor_en: titled ? '@heading' : paras.length ? paras[0].anchor : ''
+                });
             });
         });
         return sel;
     }
 
+    /* A paragraph by its opening words; the place under the title by name. */
+    function placeName(anchor, text) {
+        return anchor === '@heading' ? fill(S.fig.under_title, { title: clip(text, 80) }) : clip(text, 110);
+    }
+
     function anchorSelect(f) {
+        var now = f.anchor_en === '@heading'
+            ? ((data.chapters.filter(function (c) { return c.chapter_id === f.chapter_id; })[0] || {}).heading || '')
+            : f.anchor_en;
         var sel = el('select', 'ibs-input');
         sel.setAttribute('aria-label', S.fig.after);
         sel.disabled = f.status === 'inserted';
-        sel.appendChild(new Option(clip(f.anchor_en, 110) || '—', f.anchor_en || ''));
+        sel.appendChild(new Option(placeName(f.anchor_en, now) || '—', f.anchor_en || ''));
         var filled = false;
         /* Filled on first focus: a chapter's paragraphs are fetched once. */
         sel.addEventListener('focus', function () {
@@ -599,10 +613,10 @@
             paragraphsFor(f.chapter_id).then(function (paras) {
                 sel.textContent = '';
                 if (!paras.some(function (p) { return p.anchor === f.anchor_en; })) {
-                    sel.appendChild(new Option(clip(f.anchor_en, 110) || '—', f.anchor_en || '', true, true));
+                    sel.appendChild(new Option(placeName(f.anchor_en, now) || '—', f.anchor_en || '', true, true));
                 }
                 paras.forEach(function (p) {
-                    sel.appendChild(new Option(clip(p.text, 110), p.anchor, false, p.anchor === f.anchor_en));
+                    sel.appendChild(new Option(placeName(p.anchor, p.text), p.anchor, false, p.anchor === f.anchor_en));
                 });
             });
         });

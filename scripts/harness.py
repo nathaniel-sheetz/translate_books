@@ -814,7 +814,8 @@ def _build_parser() -> argparse.ArgumentParser:
     add_project(fgs)
     fgs.add_argument("--file", required=True,
                      help="JSON list of {id, captions_es?, alt_es?, alt_en?, chapter_id?, "
-                          "anchor_en?, status? (draft|approved)}")
+                          "anchor_en?, status? (draft|approved)}; anchor_en '@heading' puts "
+                          "the picture under the chapter's title")
     fga = fig_sub.add_parser("apply", help="Insert the approved figures (all planned first; "
                                            "one that cannot be placed stops the batch)")
     add_project(fga)

@@ -174,6 +174,9 @@ placed by, in order:
    chapter but lands at the end of the facing page, so check the paragraph),
 3. the **subject** (the bird-name logic the Burgess books use).
 
+None of these finds a headpiece. For a picture that opens its chapter, set
+`"anchor_en": "@heading"` with its `chapter_id`: it goes directly under the title.
+
 Each figure records `placed_by`. Then **draft the Spanish captions** from the
 translation's own aligned sentence holding the caption's English, as the book reads.
 Drop the outer quotation marks a period caption carries. Write `alt_es` too:

@@ -248,6 +248,7 @@ def test_a_later_chunk_s_first_paragraph_is_a_place(project):
     save_chunk(_chunk(f"{c3}_chunk_001", c3, "Sammy Jay screamed at him.\n\nPeter ran.", "y"),
                project / "chunks" / f"{c3}_chunk_001.json")
     anchors = [p["anchor"] for p in figures.paragraphs(project, c3)]
+    assert anchors.pop() == figures.HEADING_ANCHOR  # the place under the title, offered last
     assert "CHAPTER III. Up the Hill." not in anchors
     assert anchors == ["Peter climbed.", "Sammy Jay screamed at him.", "Peter ran."]
     place = figures.suggest_place(project, ["SAMMY JAY. A noisy fellow."])
@@ -415,3 +416,193 @@ def test_a_png_plate_keeps_its_extension(project, tmp_path):
     figures.import_figures(project, plates)
     fig = next(f for f in figures.load_plan(project)["figures"] if f["id"] == "owl")
     assert fig["image"] == "images/plate_owl.png"
+
+
+def _headpiece(project, chapter=C2, **extra):
+    """An uncaptioned picture in the plan, placed under its chapter's title."""
+    src = project / "headpiece.png"
+    src.write_bytes(b"png")
+    plates = project / "plates.json"
+    plates.write_text(json.dumps([{"name": "head", "image": "headpiece.png", "captions": []}]),
+                      encoding="utf-8")
+    assert figures.import_figures(project, plates)["unplaced"] == ["head"]
+    out = figures.set_fields(project, [{
+        "id": "head", "chapter_id": chapter, "anchor_en": figures.HEADING_ANCHOR,
+        "alt_en": "Cats", "alt_es": "Gatos", "status": "approved", **extra}])
+    assert out["refused"] == []
+
+
+def test_a_headpiece_goes_under_the_title_and_comes_out_again(project, realign_calls):
+    title = "CHAPTER II. Jenny Wren Arrives."
+    # The contents list carries the title too, and a paragraph opens with it.
+    source = f"Contents\n\n{title}\n\n16\n\n{EN1}\n\n{EN2}\n\n{title} So it was called.\n"
+    (project / "source.txt").write_text(source, encoding="utf-8")
+    _headpiece(project)
+    out = figures.apply(project)
+    assert out["status"] == "ok" and out["inserted"] == ["head"]
+    chunk = load_chunk(project / "chunks" / f"{K2}.json")
+    assert chunk.source_text == EN2.replace(
+        title, f"{title}\n\n[IMAGE:images/plate_head.png:Cats]")
+    assert chunk.translated_text == ES2.replace(
+        "Saltapared.\n\n", "Saltapared.\n\n[IMAGE:images/plate_head.png:Gatos]\n\n", 1)
+    assert "[CAPTION]" not in chunk.translated_text
+    assert (project / "source.txt").read_text(encoding="utf-8") == source.replace(
+        EN2, EN2.replace(title, f"{title}\n\n[IMAGE:images/plate_head.png:Cats]"))
+    assert realign_calls == [C2]
+
+    assert figures.remove(project, ["head"])["status"] == "ok"
+    assert load_chunk(project / "chunks" / f"{K2}.json").translated_text == ES2
+    assert (project / "source.txt").read_text(encoding="utf-8") == source
+
+
+def test_a_headpiece_whose_title_source_txt_lacks_is_refused(project):
+    (project / "source.txt").write_text(EN1, encoding="utf-8")
+    _headpiece(project)
+    out = figures.apply(project)
+    assert out["status"] == "error" and "source.txt" in out["refused"][0]["why"]
+    assert load_chunk(project / "chunks" / f"{K2}.json").source_text == EN2
+
+
+def test_a_chapter_keeps_its_name_when_a_picture_opens_it(project):
+    chunk = load_chunk(project / "chunks" / f"{K1}.json")
+    chunk.source_text = "[IMAGE:images/a.png:Cats]\n\n" + EN1
+    save_chunk(chunk, project / "chunks" / f"{K1}.json")
+    assert figures.chapter_list(project)[0]["heading"] == "CHAPTER I. Peter Goes Visiting."
+
+
+# ── under the title: how real books write their titles ─────────────────────
+
+
+def _title_book(project, en, es, source, figs, later=()):
+    """Chapter II rewritten as *en*/*es* (plus *later* chunks), with uncaptioned
+    pictures *figs* (``{id: anchor}``) approved in it."""
+    c = load_chunk(project / "chunks" / f"{K2}.json")
+    c.source_text, c.translated_text = en, es
+    save_chunk(c, project / "chunks" / f"{K2}.json")
+    for n, (e, s) in enumerate(later, 1):
+        cid = f"{C2}_chunk_{n:03d}"
+        chunk = _chunk(cid, C2, e, s)
+        chunk.position = n
+        save_chunk(chunk, project / "chunks" / f"{cid}.json")
+    _align(project, en, es)
+    (project / "source.txt").write_text(source, encoding="utf-8")
+    (project / "p.png").write_bytes(b"png")
+    figures.save_plan(project, {"version": 1, "figures": [
+        {"id": i, "src": str(project / "p.png"), "image": f"images/plate_{i}.png",
+         "captions_en": [], "captions_es": [], "chapter_id": C2, "anchor_en": anchor,
+         "status": "approved"} for i, anchor in figs.items()]})
+
+
+def _align(project, en, es):
+    rows = [{"es_idx": i, "en_idx": i, "en": e, "es": s, "chunk_id": K2}
+            for i, (e, s) in enumerate(zip(en.split("\n\n"), es.split("\n\n")))]
+    (project / "alignments" / f"{C2}.json").write_text(
+        json.dumps({"alignments": rows}, ensure_ascii=False), encoding="utf-8")
+
+
+def _texts(project):
+    c = load_chunk(project / "chunks" / f"{K2}.json")
+    return c.source_text, c.translated_text, (project / "source.txt").read_text(encoding="utf-8")
+
+
+def _img(fid):
+    return f"[IMAGE:images/plate_{fid}.png]\n\n"
+
+
+H = figures.HEADING_ANCHOR
+
+
+def test_a_title_the_splitter_rewrote_is_found_in_source_txt(project):
+    en, es = "Chapter III\nPADDY WORKS\n\nIt was dawn.", "Capítulo III\n\nPaco trabaja\n\nAmanecía."
+    source = "III\n\nPADDY WORKS.\n\nIt was dawn.\n"
+    _title_book(project, en, es, source, {"a": H})
+    assert figures.apply(project)["status"] == "ok"
+    assert _texts(project) == (en.replace("It was", _img("a") + "It was"),
+                               es.replace("Amanecía", _img("a") + "Amanecía"),
+                               source.replace("It was", _img("a") + "It was"))
+    assert figures.remove(project, ["a"])["status"] == "ok"
+    assert _texts(project) == (en, es, source)
+
+
+def test_a_number_and_its_name_are_one_title(project):
+    en = "CHAPTER I\n\nWHO IS IT?\n\nIt was dawn."
+    es = "CAPÍTULO I\n\n¿Quién es?\n\nAmanecía."
+    contents = "Contents\n\nCHAPTER I\n\nWHO IS IT?\n\nCHAPTER II\n\n"
+    _title_book(project, en, es, contents + en, {"a": H})
+    assert figures.chapter_list(project)[1]["heading"] == "CHAPTER I\nWHO IS IT?"
+    assert [p["anchor"] for p in figures.paragraphs(project, C2)] == ["It was dawn.", H]
+    assert figures.apply(project)["status"] == "ok"
+    got_en, got_es, source = _texts(project)
+    assert got_en == en.replace("It was", _img("a") + "It was")
+    assert got_es == es.replace("Amanecía", _img("a") + "Amanecía")
+    assert source == contents + got_en
+
+
+@pytest.mark.parametrize("en_body,es_body", [
+    ("It was dawn.", "Amanecía"),  # the Spanish has no full stop: still not a name
+    ('"Now, Humphrey, what do you propose to do?"', "—Y ahora, Humphrey, ¿qué propones?"),
+])
+def test_a_first_paragraph_under_a_bare_number_is_not_its_name(project, en_body, es_body):
+    en, es = f"Chapter I\n\n{en_body}", f"Capítulo I\n\n{es_body}"
+    _title_book(project, en, es, en.replace("Chapter I", "CHAPTER I."), {"a": H})
+    assert figures.apply(project)["status"] == "ok"
+    assert _texts(project) == (f"Chapter I\n\n{_img('a')}{en_body}",
+                               f"Capítulo I\n\n{_img('a')}{es_body}",
+                               f"CHAPTER I.\n\n{_img('a')}{en_body}")
+
+
+@pytest.mark.parametrize("anchor", [H, "It was dawn."])
+@pytest.mark.parametrize("batches", [[["a", "b"]], [["a"], ["b"]]])
+def test_pictures_in_one_place_keep_the_plan_s_order(project, anchor, batches):
+    en, es = "THE CAT\n\nIt was dawn.\n\nHe ran.", "EL GATO\n\nAmanecía.\n\nCorrió."
+    _title_book(project, en, es, en, {"a": anchor, "b": anchor})
+    for ids in batches:
+        assert figures.apply(project, ids)["status"] == "ok"
+        _align(project, en, es)  # the realign is stubbed; it would write this file
+    pics = _img("a") + _img("b")
+    after = ("It was", "Amanecía") if anchor == H else ("He ran", "Corrió")
+    got_en, got_es, source = _texts(project)
+    assert got_en == source == en.replace(after[0], pics + after[0])
+    assert got_es == es.replace(after[1], pics + after[1])
+
+
+def test_the_board_shows_a_place_source_txt_does_not_have(project):
+    en, es = "THE CAT\n\nIt was dawn.", "EL GATO\n\nAmanecía."
+    _title_book(project, en, es, "Something else.\n", {"a": H, "b": "It was dawn."})
+    rows = figures.board_state(project)["figures"]
+    assert all("source.txt" in r["problem"] and "preview" not in r for r in rows)
+    (project / "source.txt").write_text(en, encoding="utf-8")
+    rows = figures.board_state(project)["figures"]
+    assert all("problem" not in r for r in rows)
+    assert rows[0]["preview"] == {"en_context": "THE CAT", "es_context": "EL GATO"}
+
+
+def test_a_title_alone_in_its_chunk_is_placed_by_the_next_chunk(project):
+    _title_book(project, "PREFACE", "PREFACIO", "PREFACE\n\nIt was dawn.\n", {"a": H},
+                later=[("It was dawn.", "Amanecía.")])
+    assert figures.apply(project)["status"] == "ok"
+    pic = _img("a").strip()
+    assert _texts(project) == (f"PREFACE\n\n{pic}", f"PREFACIO\n\n{pic}",
+                               f"PREFACE\n\n{pic}\n\nIt was dawn.\n")
+
+
+def test_a_poem_right_under_the_title_is_text(project):
+    en, es = "A POEM\n\n[QUOTE] Roses", "UN POEMA\n\n[QUOTE] Rosas"
+    _title_book(project, en, es, en, {"a": H})
+    assert figures.apply(project)["status"] == "ok"
+    assert _texts(project) == (f"A POEM\n\n{_img('a')}[QUOTE] Roses",
+                               f"UN POEMA\n\n{_img('a')}[QUOTE] Rosas",
+                               f"A POEM\n\n{_img('a')}[QUOTE] Roses")
+
+
+def test_the_title_is_no_paragraph_when_a_picture_opens_the_chapter(project):
+    en = "[IMAGE:images/x.png]\n\n[CAPTION] Cats\n\nTHE CAT\n\nIt was dawn."
+    _title_book(project, en, en, en, {})
+    assert [p["anchor"] for p in figures.paragraphs(project, C2)] == ["It was dawn.", H]
+
+
+def test_a_title_that_opens_with_a_bracket_is_still_the_title(project):
+    en, es = "[1] THE CAT\n\nIt was dawn.", "[1] EL GATO\n\nAmanecía."
+    _title_book(project, en, es, en, {"a": H})
+    assert figures.apply(project)["status"] == "ok"
+    assert _texts(project)[0] == f"[1] THE CAT\n\n{_img('a')}It was dawn."

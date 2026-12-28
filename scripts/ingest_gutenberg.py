@@ -489,8 +489,11 @@ class Converter:
         if tag == "a" and not node.get_text(strip=True) and not node.find("img"):
             return
 
-        # Spacer divs (e.g. <div style="height: 4em;">)
-        if tag == "div" and node.get("style") and not node.get_text(strip=True):
+        # Spacer divs (e.g. <div style="height: 4em;">). A picture with no
+        # caption sits in one too (<div class="figcenter" style="width: 400px;">),
+        # and has no text either: that one is not a spacer.
+        if tag == "div" and node.get("style") and not node.get_text(strip=True) \
+                and not node.find("img"):
             return
 
         if tag == "br":
