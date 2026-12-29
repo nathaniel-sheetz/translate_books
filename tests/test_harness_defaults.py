@@ -147,6 +147,14 @@ def test_parse_sets_coerces_and_validates():
         hd.parse_sets(["synthesis"])
 
 
+def test_the_semi_auto_recipe_votes_on_the_repo_default_model():
+    from src.book_review import vote
+
+    review = _semi_auto()["review"]
+    assert review["vote_headless_cli"] == vote.DEFAULT_VOTE_CLI
+    assert review["vote_worker_model"] == vote.DEFAULT_VOTE_MODEL[vote.DEFAULT_VOTE_CLI]
+
+
 # ── apply and the snapshot ─────────────────────────────────────────────────
 
 def test_apply_writes_the_book_keys_and_the_snapshot(book, user_file):

@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.97.0.1] - 2026-12-29
+
+### Changed
+- **The findings vote runs on Opus 5.6 when a book pins no vote model.** It was Opus 5.5. A book with its own `vote_worker_model` keeps it.
+- **The semi-auto recipe pins Sonnet 5.6 for translation and Opus 5.6 for the vote.** `prompts/harness_defaults.semi-auto.example.json` only seeds new books, and an existing `prompts/harness_defaults.json` has to be edited by hand. The metered API default is still Sonnet 5.
+
 ## [0.97.0.0] - 2026-12-28
 
 ### Added
