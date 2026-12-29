@@ -693,7 +693,7 @@ def _build_parser() -> argparse.ArgumentParser:
              "review_concurrency=<whole number, the judge sweep's width>; "
              "vote_headless_cli=auto|claude|cursor|codex and "
              "vote_worker_model=<model id> (the book review's findings vote; "
-             "unset = claude / claude-opus-5-5)",
+             "unset = claude / claude-opus-5-6)",
     )
 
     # defaults (the operator's harness defaults file, pinned per book) --------

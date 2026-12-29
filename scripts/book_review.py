@@ -726,7 +726,7 @@ def build_parser() -> argparse.ArgumentParser:
     vote_p.add_argument("--cli", choices=hstate.HEADLESS_CLIS, default=None,
                         help="headless CLI (default: vote_headless_cli, else claude)")
     vote_p.add_argument("--worker-model", default=None,
-                        help="pin the voting model (default: vote_worker_model, else claude-opus-5-5)")
+                        help="pin the voting model (default: vote_worker_model, else claude-opus-5-6)")
     vote_p.add_argument("--effort", choices=("low", "medium", "high", "xhigh", "default"),
                         default=None, help="default: headless_effort_book_review_vote (high)")
     vote_p.add_argument("--concurrency", type=int, default=None, help="parallel CLI processes (default 5)")

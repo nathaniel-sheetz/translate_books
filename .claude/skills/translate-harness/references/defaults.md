@@ -58,7 +58,7 @@ writes the value.
 | `language.locale` | text | Used by `setup` on a new book. |
 | `translate.backend` | ask, api, subagent, headless | config `backend`. 4B-backend is skipped when pinned. |
 | `translate.headless_cli` | ask, auto, claude, cursor, codex | config `headless_cli`. |
-| `translate.worker_model` | ask, model id | config `worker_model`. Pin a full id (`claude-sonnet-5-5`). |
+| `translate.worker_model` | ask, model id | config `worker_model`. Pin a full id (`claude-sonnet-5-6`). |
 | `translate.worker_thinking` | ask, true, false | config `worker_thinking`. 4B-0c is skipped. |
 | `translate.effort` | ask, auto, default, low…xhigh | config `headless_effort_translate`. |
 | `translate.parallelism` | ask, sequential, chapter, all | config `parallelism`. 4B-0b is skipped. |
@@ -70,7 +70,7 @@ writes the value.
 | `review.triage_headless_cli` | ask, auto, claude, cursor, codex | config `triage_headless_cli`: the coded-checker triage the book review runs first. `ask` keeps the calibrated pair (Cursor). |
 | `review.triage_worker_model` | ask, model id | config `triage_worker_model` (`cursor-grok-4.6-medium` is the calibrated one). |
 | `review.vote_headless_cli` | ask, auto, claude, cursor, codex | config `vote_headless_cli`: the findings vote behind the apply/abstain/dismiss board. `ask` = Claude. |
-| `review.vote_worker_model` | ask, model id | config `vote_worker_model`. `ask` = `claude-opus-5-5`, a different family from the judges on purpose. |
+| `review.vote_worker_model` | ask, model id | config `vote_worker_model`. `ask` = `claude-opus-5-6`, a different family from the judges on purpose. |
 | `flow.address_map` | ask, build_if_dialogue, skip | 0B-b: build without offering when there is dialogue, or `address-map skip`. |
 | `flow.address_register` | ask, accept_prefilled | 0B-c: draft against the prefilled register. |
 | `flow.style_questions` | ask, accept_recommended | G1 + G2: write the recommended answers and show them at G3. |

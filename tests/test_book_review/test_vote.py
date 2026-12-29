@@ -375,7 +375,7 @@ def test_vote_profile_defaults_to_opus_and_reads_the_pins(book):
     from src.harness import state as hstate
 
     prof = fvote.resolve_vote_profile(book.dir, cfg={})
-    assert (prof.cli, prof.worker_model) == ("claude", "claude-opus-5-5")
+    assert (prof.cli, prof.worker_model) == ("claude", "claude-opus-5-6")
     assert prof.cli_source == "repo-default"
     prof = fvote.resolve_vote_profile(book.dir, cfg={"vote_headless_cli": "claude",
                                                      "vote_worker_model": "claude-sonnet-5-5"})

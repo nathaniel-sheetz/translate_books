@@ -155,7 +155,7 @@ def test_apply_writes_the_book_keys_and_the_snapshot(book, user_file):
     cfg = state.load_config(book)
     assert cfg["backend"] == "headless"
     assert cfg["headless_cli"] == "claude"
-    assert cfg["worker_model"] == "claude-sonnet-5-5"
+    assert cfg["worker_model"] == "claude-sonnet-5-6"
     assert cfg["worker_thinking"] is False
     assert cfg["headless_effort_translate"] == "high"
     assert (cfg["parallelism"], cfg["parallel_window"], cfg["batch_size"]) == ("chapter", 3, 3)

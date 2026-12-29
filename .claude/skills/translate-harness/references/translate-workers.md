@@ -256,7 +256,7 @@ shows inside a bracket is not applied — pin the level in `--worker-model` itse
   run the review batch before a full wave.
 - `effective.worker_model_resolved` — the full id the CLI last ran this
   `worker_model` as. A tier alias (`sonnet`) can lag a release; to use the newer
-  one, pin its full id (`--worker-model claude-sonnet-5-5`).
+  one, pin its full id (`--worker-model claude-sonnet-5-6`).
 - A warning naming "Task subagent" — a full model id only takes effect on the
   **headless** path. A Task spawn is pinned by tier alias, so it would run the
   alias's current model, not the id in the manifest.

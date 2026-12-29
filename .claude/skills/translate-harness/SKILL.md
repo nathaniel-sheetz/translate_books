@@ -115,7 +115,7 @@ sheet) and the gate map.
 Without a flow key, approving the style guide or glossary does **not** authorize
 translation. With `glossary_approval_starts_sample: true`, the glossary gate says in so many
 words what approving it starts ("Approving also translates chapters 1–4 on headless
-`claude-sonnet-5-5`, then runs the book review"), and only that is authorized.
+`claude-sonnet-5-6`, then runs the book review"), and only that is authorized.
 
 **Never configurable, whatever the file says:**
 - the approvals of the address map, the style guide and the glossary;
