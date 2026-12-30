@@ -61,7 +61,7 @@ MODEL_CONFIG_KEY = "vote_worker_model"
 #: Where the vote runs when the book pins nothing: a different family from the
 #: review judges (usually Grok on Cursor), so a judge never grades itself.
 DEFAULT_VOTE_CLI = "claude"
-DEFAULT_VOTE_MODEL = {"claude": "claude-opus-5-5"}
+DEFAULT_VOTE_MODEL = {"claude": "claude-opus-5-6"}
 
 VERDICT_APPLY = "apply"
 VERDICT_ABSTAIN = "abstain"

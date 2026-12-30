@@ -147,6 +147,14 @@ def test_parse_sets_coerces_and_validates():
         hd.parse_sets(["synthesis"])
 
 
+def test_the_semi_auto_recipe_votes_on_the_repo_default_model():
+    from src.book_review import vote
+
+    review = _semi_auto()["review"]
+    assert review["vote_headless_cli"] == vote.DEFAULT_VOTE_CLI
+    assert review["vote_worker_model"] == vote.DEFAULT_VOTE_MODEL[vote.DEFAULT_VOTE_CLI]
+
+
 # ── apply and the snapshot ─────────────────────────────────────────────────
 
 def test_apply_writes_the_book_keys_and_the_snapshot(book, user_file):
@@ -155,7 +163,7 @@ def test_apply_writes_the_book_keys_and_the_snapshot(book, user_file):
     cfg = state.load_config(book)
     assert cfg["backend"] == "headless"
     assert cfg["headless_cli"] == "claude"
-    assert cfg["worker_model"] == "claude-sonnet-5-5"
+    assert cfg["worker_model"] == "claude-sonnet-5-6"
     assert cfg["worker_thinking"] is False
     assert cfg["headless_effort_translate"] == "high"
     assert (cfg["parallelism"], cfg["parallel_window"], cfg["batch_size"]) == ("chapter", 3, 3)
