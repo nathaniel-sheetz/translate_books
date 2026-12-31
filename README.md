@@ -8,8 +8,6 @@ the previous chapter's voice forward, LLM judges that check dialogue punctuation
 usted/tú consistency across the whole book, and a bilingual reader where you fix what's
 left — sentence by sentence — before exporting an EPUB.
 
-<!-- TODO: screenshot of the bilingual reader goes here -->
-
 ---
 
 ## Two ways to use it
@@ -23,6 +21,8 @@ EPUB) around your approvals.
 ```
 /translate-harness
 ```
+
+<img src="docs/images/translate-harness.png" width="360" alt="Starting Anne of Green Gables in the translate harness: the command takes a Project Gutenberg link, checks for an existing project, then begins setup.">
 
 There is exactly one step that can spend money, and it fails closed until you approve the
 estimate in a separate turn. Two of the three translation backends spend nothing at all —
@@ -96,9 +96,13 @@ selectively:
 
 - **Dialogue compliance** — Spanish dialogue punctuation against your own `dialogue.txt`.
 - **Forms of address** — usted/tú against a per-book address map built from the text.
+- **Editorial review** — clarity, naturalness and fidelity problems a rulebook can't list,
+  with a second pass that confirms or retracts each finding. See
+  [`docs/EDITORIAL_JUDGE.md`](docs/EDITORIAL_JUDGE.md).
 
-Both run on a metered API backend or on your subscription. See
-[`docs/JUDGES_FRAMEWORK.md`](docs/JUDGES_FRAMEWORK.md).
+All three run on a metered API backend or on your subscription. See
+[`docs/JUDGES_FRAMEWORK.md`](docs/JUDGES_FRAMEWORK.md). How often each checker's findings
+are accepted is measured in [`docs/TRIAGE.md`](docs/TRIAGE.md).
 
 ---
 
@@ -262,5 +266,5 @@ pytest --cov=src tests/         # with coverage
 ## License
 
 MIT — see [LICENSE](LICENSE). That covers the code in this repository.
-The books it is built for are public domain, and the translations it produces
-are yours; neither is governed by that license.
+The books it is built for are public domain in the United States, and the
+translations it produces are yours; neither is governed by that license.
