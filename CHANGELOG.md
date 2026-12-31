@@ -2,6 +2,20 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.98.0.0] - 2026-12-31
+
+### Added
+- **The findings page can be filtered**, by suggested state, picks, type and a range of vote confidence, and draws 20 cards at a time. It opens on the abstains not picked yet. The filters last for the tab, so coming back from the reader returns to the same list and card. A link in the bottom bar shows only the cards that block the approval.
+- **Edits to the same stretch of text are combined.** Linked findings share one card that shows the text their choices give together. Edits to different words are made as one, and only edits to the same words push each other off apply. A combination has to be accepted before the board can be approved, and it can be accepted only once no two of its cards conflict. The dry run of `findings-apply` shows the combined edit and names its cards in `combined_with`.
+- The patterns page and the findings page share one toggle.
+
+### Changed
+- **A pick shows at once**, before the server answers, and picks made during a save go together in the next one. A save that found no connection or got a server error is sent again, and a refused save no longer takes the picks made behind it with it. The board's state is gzipped.
+- The patterns page has no Refresh button; it already reloads when you come back to it.
+
+### Fixed
+- **The web server runs at normal priority on Windows.** Task Scheduler starts it below normal, so any job that filled the CPU starved it: a page that takes 0.5 s once took 141 s.
+
 ## [0.97.0.1] - 2026-12-29
 
 ### Changed

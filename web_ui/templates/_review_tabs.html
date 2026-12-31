@@ -1,0 +1,5 @@
+{#- The two pages of a book's review. Set `review_tab` to 'patterns' or 'findings' first. -#}
+<nav class="review-tabs" aria-label="{{ t.bookreview_title }}">
+    <a href="/book-review/{{ project_id }}"{% if review_tab == 'patterns' %} aria-current="page"{% endif %}>{{ t.patterns_link }}</a>
+    <a href="/book-review/{{ project_id }}/findings"{% if review_tab == 'findings' %} aria-current="page"{% endif %}>{{ t.findings_link }}</a>
+</nav>

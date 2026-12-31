@@ -12,10 +12,15 @@ evaluation; then per chapter recombine and realign (which re-anchors annotations
   current text, or would repeat a word beside another edit, is reported and
   skipped, never forced. A chunk someone edited after the plan was made is left
   as they saved it, and its cards are skipped.
+- **Linked cards are written as one edit** when the words they change are apart
+  (:func:`src.book_review.findings_board.combine`); each card keeps its own ledger
+  row and mark.
 - **Resumable.** An edit already in the text (its new words present, its old
   ones gone) is recorded as applied without being written again, and a chapter
   whose alignment is older than its chunks gets its recombine/realign tail on
-  the next ``yes`` run, approved board or not (the tail changes no text).
+  the next ``yes`` run, approved board or not (the tail changes no text). Not a
+  combined edit, though: after a kill between its save and its ledger rows, its
+  cards come back as edits that would not land, to clear by hand (see TODOS.md).
 - **The reader's ``corrections.jsonl`` queue is never touched.**
 
 Marks on ``_feedback.jsonl``, for findings that have a slot to mark (kept judge
@@ -175,16 +180,24 @@ def apply(project_dir: Path, *, yes: bool = False, no_realign: bool = False) -> 
 
     # Dry pass on copies: a card whose edit would not land is skipped, not forced.
     bad: dict[str, str | None] = {}
+    written: list[tuple[str, dict]] = []
     for chunk_id, items in to_apply.items():
-        bad.update(fboard.land(texts.chunk(chunk_id), items)[2])
+        _updated, landed, refused = fboard.land(texts.chunk(chunk_id), items)
+        written += landed
+        bad.update(refused)
     for key, words in sorted(bad.items()):
         skipped.append({"key": key, "reason": f"it would repeat «{words}» beside another edit" if words
                         else "the edit would not land on the current text"})
 
+    # Combined cards share one record, so each shows the one edit that is written.
+    sharing: dict[int, list[str]] = {}
+    for key, record in written:
+        sharing.setdefault(id(record), []).append(key)
     plan = {
         "apply": [{"key": k, "chunk_id": cards[k]["chunk_id"], "old": r["original_es"],
-                   "new": r["corrected_es"], "picked": k in picked_keys}
-                  for items in to_apply.values() for k, r in items if k not in bad],
+                   "new": r["corrected_es"], "picked": k in picked_keys,
+                   **({"combined_with": [o for o in sharing[id(r)] if o != k]} if len(sharing[id(r)]) > 1 else {})}
+                  for k, r in written],
         "dismiss": len(dismiss),
         "abstain": abstained,
         "already_in_text": recovered,
@@ -227,7 +240,9 @@ def apply(project_dir: Path, *, yes: bool = False, no_realign: bool = False) -> 
         chapter_id = items[0][1]["chapter_id"]
         chunk_path = project_dir / "chunks" / f"{chunk_id}.json"
         updated, landed, refused = fboard.land(texts.chunk(chunk_id), items)
-        records = [{k: v for k, v in r.items() if k != "card"} for _k, r in landed]
+        # Combined cards share one record: one edit was made, so one is archived.
+        records = [{k: v for k, v in r.items() if k != "card"}
+                   for r in {id(r): r for _k, r in landed}.values()]
         _write_chunk_snapshot(project_dir, chapter_id, chunk_id, chunk_path, stamp)
         # Read again right before the save: an edit made in the reader since the
         # plan must survive.
@@ -240,7 +255,7 @@ def apply(project_dir: Path, *, yes: bool = False, no_realign: bool = False) -> 
         save_chunk(updated, chunk_path)
         texts.chunks[chunk_id] = updated
         archive_applied_records(project_dir, records, applied_at=ts)
-        archived += len(landed)
+        archived += len(records)
         mark_evaluation_stale(project_dir, chunk_id, "translated_text edited by book-review findings apply")
         if chapter_id not in affected:
             affected.append(chapter_id)

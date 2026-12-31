@@ -227,21 +227,114 @@ def test_picking_the_other_wording_is_not_a_confirmation(book):
     assert _card(fboard.build(book.dir), "editorial:k-kept@chapter_01_chunk_000")["confirmed"]
 
 
-def test_overlapping_apply_moves_the_other_to_abstain(book):
+def _linked(book, retr_old, retr_new):
+    """k-kept («con los ojos tristes» -> «con tristeza») and k-retr on shared text, both suggested apply."""
     _vote_all(book, {
         "editorial:k-kept@chapter_01_chunk_000": {"verdict": "apply", "confidence": 0.95, "wording": "judge", "reason": "r"},
         "editorial:k-retr@chapter_01_chunk_000": {"verdict": "apply", "confidence": 0.9, "wording": "own",
-                             "old": "lo miraba desde la ventana con los ojos",
-                             "new": "la observaba desde la ventana con los ojos", "reason": "r"},
+                             "old": retr_old, "new": retr_new, "reason": "r"},
         "editorial:k-filt@chapter_02_chunk_000": {"verdict": "dismiss", "confidence": 0.9, "reason": "r"},
     })
+    return "editorial:k-kept@chapter_01_chunk_000", "editorial:k-retr@chapter_01_chunk_000"
+
+
+def _three_linked(book):
+    """k-kept and a finding of the vote's own change the same word; k-retr combines with either.
+    All three are suggested apply."""
+    text = "lo miraba desde la ventana con los ojos"
+    _vote_all(book, {
+        "editorial:k-kept@chapter_01_chunk_000": {"verdict": "apply", "confidence": 0.95, "wording": "judge", "reason": "r"},
+        "editorial:k-retr@chapter_01_chunk_000": {"verdict": "apply", "confidence": 0.9, "wording": "own", "old": text,
+                                                  "new": text.replace("lo miraba", "la observaba"), "reason": "r"},
+        "editorial:k-filt@chapter_02_chunk_000": {"verdict": "dismiss", "confidence": 0.9, "reason": "r"},
+    }, new_findings=[{"chunk_id": "chapter_01_chunk_000", "old": "ojos tristes", "new": "ojos llorosos",
+                      "message": "m", "category": "fidelity", "confidence": 0.9}])
+    new = next(c["key"] for c in fvote.load_votes(book.dir)["cards"] if c["source"] == "harness")
+    return "editorial:k-kept@chapter_01_chunk_000", "editorial:k-retr@chapter_01_chunk_000", new
+
+
+def test_of_three_linked_cards_the_conflicting_one_is_left_out_and_the_rest_combine(book):
+    kept, retr, new = _three_linked(book)
     state = fboard.build(book.dir)
-    assert _card(state, "editorial:k-kept@chapter_01_chunk_000")["overlaps_with"] == ["editorial:k-retr@chapter_01_chunk_000"]
+    group = state["groups"][0]
+    assert set(group["keys"]) == {kept, retr, new} and [set(p) for p in group["conflicts"]] == [{kept, new}]
+    assert group["after"].endswith("La niña la observaba desde la ventana con tristeza.")
+    assert _card(state, retr)["blocks"] == "combine"
+    assert _card(state, kept)["blocks"] == _card(state, new)["blocks"] == "conflict"
+    assert [_card(state, k)["lands"] for k in (kept, retr, new)] == [True, True, False]
+
+
+def test_the_dry_run_shows_the_combined_edit(book):
+    kept, retr = _linked(book, "lo miraba desde la ventana con los ojos", "la observaba desde la ventana con los ojos")
+    rows = {row["key"]: row for row in apply_findings(book.dir)["apply"]}
+    assert rows[kept]["combined_with"] == [retr] and rows[retr]["combined_with"] == [kept]
+    for row in rows.values():
+        assert row["old"] == "lo miraba desde la ventana con los ojos tristes"
+        assert row["new"] == "la observaba desde la ventana con tristeza"
+
+    fboard.save(book.dir, {retr: {"state": "dismiss"}})
+    alone, = apply_findings(book.dir)["apply"]
+    assert alone["new"] == "con tristeza" and "combined_with" not in alone
+
+
+def test_an_apply_moves_a_card_that_changes_the_same_words_to_abstain(book):
+    kept, retr = _linked(book, "lo miraba desde la ventana con los ojos", "lo miraba desde la ventana con sus ojos")
+    state = fboard.build(book.dir)
+    assert _card(state, kept)["overlaps_with"] == [retr]
+    assert state["groups"][0]["keys"] == [retr, kept] and state["groups"][0]["conflicts"] == [[retr, kept]]
     # Both start on apply; approving that is refused.
-    assert fboard.approve(book.dir)["status"] == "error"
-    out = fboard.save(book.dir, {"editorial:k-retr@chapter_01_chunk_000": {"state": "apply"}})
-    assert out["moved"] == ["editorial:k-kept@chapter_01_chunk_000"]
-    assert _card(fboard.build(book.dir), "editorial:k-kept@chapter_01_chunk_000")["choice"]["state"] == "abstain"
+    assert {_card(state, k)["blocks"] for k in (kept, retr)} == {"conflict"} and state["counts"]["blocking"] == 2
+    assert "same words" in fboard.approve(book.dir)["problems"][0]
+    both = fboard.save(book.dir, {k: {"state": "apply"} for k in (kept, retr)})
+    assert both["status"] == "error" and fboard.load(book.dir)["choices"] == {}
+
+    assert fboard.save(book.dir, {retr: {"state": "apply"}})["moved"] == [kept]
+    state = fboard.build(book.dir)
+    assert _card(state, kept)["choice"]["state"] == "abstain" and _card(state, kept)["moved_by"] == retr
+    assert _card(state, retr)["moved_by"] is None and state["counts"]["blocking"] == 0
+    assert state["groups"][0]["after"].endswith("con sus ojos tristes.")
+    assert fboard.approve(book.dir)["status"] == "ok"
+
+
+def test_edits_of_the_same_text_that_change_other_words_are_made_as_one(book):
+    kept, retr = _linked(book, "lo miraba desde la ventana con los ojos", "la observaba desde la ventana con los ojos")
+    group = fboard.build(book.dir)["groups"][0]
+    assert group["conflicts"] == [] and group["after"].endswith("La niña la observaba desde la ventana con tristeza.")
+
+    # Nobody has looked at the combination, so it is not approved on the vote's word.
+    assert "combined" in fboard.approve(book.dir)["problems"][0]
+    assert fboard.save(book.dir, {retr: {"state": "apply"}})["moved"] == []
+    state = fboard.build(book.dir)
+    assert _card(state, retr)["blocks"] is None and _card(state, kept)["blocks"] == "combine"
+    fboard.save(book.dir, {kept: {"state": "apply"}})
+    assert fboard.build(book.dir)["counts"]["blocking"] == 0
+    assert fboard.approve(book.dir)["status"] == "ok"
+
+    out = apply_findings(book.dir, yes=True, no_realign=True)
+    assert out["status"] == "ok" and out["applied"] == 2 and out["edits_archived"] == 1
+    text = json.loads((book.dir / "chunks" / "chapter_01_chunk_000.json").read_text(encoding="utf-8"))["translated_text"]
+    assert text == "El perro corrió por el campo. La niña la observaba desde la ventana con tristeza."
+    done = fvote.latest_decisions(book.dir)
+    assert done[kept]["action"] == done[retr]["action"] == "applied"
+
+
+@pytest.mark.parametrize("a, b, clash", [
+    (("uno dos tres", "uno DOS tres"), ("tres cuatro", "tres CUATRO"), False),
+    (("uno dos tres", "uno DOS tres"), ("dos tres", "2 tres"), True),
+    (("uno dos tres", "uno DOS tres"), ("dos tres", "DOS tres"), False),     # the same change twice
+    (("uno dos", "uno, dos"), ("uno dos tres", "uno; dos tres"), True),      # two insertions at one place
+    (("uno dos", "uno y dos"), ("dos tres", "tres"), True),                  # one ends where the other begins
+    (("uno dos", "UNO dos"), ("tres cuatro", "3 cuatro"), False),            # no shared text
+])
+def test_edits_conflict_only_where_the_words_they_change_meet(a, b, clash):
+    text = "uno dos tres cuatro"
+
+    def record(edit):
+        at = text.index(edit[0])
+        return {"original_es": edit[0], "corrected_es": edit[1], "chunk_offset_start": at,
+                "chunk_offset_end": at + len(edit[0]), "rule": None, "message": None}
+
+    assert fboard.conflict(record(a), record(b)) is clash is fboard.conflict(record(b), record(a))
 
 
 def test_an_edit_to_the_text_voids_the_approval(voted):

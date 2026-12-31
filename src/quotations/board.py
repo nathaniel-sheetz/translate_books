@@ -344,13 +344,18 @@ _SENTENCE_END = re.compile(r"[.!?…][»”\"')_\]]*\s+|\n\s*\n")
 CONTEXT_CAP = 500
 
 
+@functools.lru_cache(maxsize=256)
+def _sentence_ends(text: str) -> tuple[int, ...]:
+    return tuple(m.end() for m in _SENTENCE_END.finditer(text))
+
+
 def context_window(text: str, start: int, end: int, *, sentences: int = 1) -> tuple[int, int, bool, bool]:
     """``(lo, hi, cut_left, cut_right)`` around ``text[start:end]``.
 
     Its own sentence plus ``sentences`` either side; ``cut_*`` say the cap cut
     a sentence there (the page marks that with "…").
     """
-    ends = [m.end() for m in _SENTENCE_END.finditer(text)]
+    ends = _sentence_ends(text)
     before = [e for e in ends if e <= start]
     after = [e for e in ends if e > end]
     lo = before[-(sentences + 1)] if len(before) > sentences else 0

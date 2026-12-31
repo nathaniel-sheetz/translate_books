@@ -5,7 +5,8 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>{{ t.bookreview_title }} — {{ project_title }}</title>
     <link rel="stylesheet" href="{{ url_for('static', filename='reader.css') }}?v=7">
-    <link rel="stylesheet" href="{{ url_for('static', filename='book_review_board.css') }}?v=1">
+    <link rel="stylesheet" href="{{ url_for('static', filename='book_review_board.css') }}?v=2">
+    <link rel="stylesheet" href="{{ url_for('static', filename='review_tabs.css') }}?v=1">
 </head>
 <body>
 <script>(function(){var t=localStorage.getItem('reader_theme');if(t)document.documentElement.dataset.theme=t;})()</script>
@@ -18,8 +19,7 @@
     <div class="nav-header">
         <h1>{{ t.bookreview_title }}</h1>
         <div class="nav-header-actions">
-            <a class="br-refresh" href="/book-review/{{ project_id }}/findings">{{ t.findings_link }} →</a>
-            <button type="button" class="br-refresh" id="br-refresh">{{ t.bookreview_refresh }}</button>
+            {% set review_tab = 'patterns' %}{% include "_review_tabs.html" %}
             <a class="btn-new-project" href="/read/{{ project_id }}">{{ project_title }}</a>
         </div>
     </div>
@@ -40,6 +40,6 @@
     <a class="br-bar-link" href="#br-preview" id="br-bar-link"></a>
 </div>
 
-<script src="{{ url_for('static', filename='book_review_board.js') }}?v=1"></script>
+<script src="{{ url_for('static', filename='book_review_board.js') }}?v=2"></script>
 </body>
 </html>

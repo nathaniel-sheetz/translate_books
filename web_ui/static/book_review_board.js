@@ -741,10 +741,12 @@
         return dirty || inFlight > 0 || (active && active.tagName === 'TEXTAREA');
     }
 
-    document.getElementById('br-refresh').addEventListener('click', function () {
-        if (!editing()) load();
-    });
-    /* Coming back from the chat after the agent applied something. */
-    window.addEventListener('focus', function () { if (data && !editing()) load(); });
+    /* Coming back from the chat after the agent applied something: another window
+       (focus), or another tab or app on a phone (visibility). */
+    function reload() {
+        if (document.visibilityState === 'visible' && data && !editing()) load();
+    }
+    window.addEventListener('focus', reload);
+    document.addEventListener('visibilitychange', reload);
     load();
 })();

@@ -524,7 +524,6 @@ STRINGS = {
                                "you want: what they would change shows at the "
                                "bottom. Nothing changes until you approve and the "
                                "agent applies them.",
-        "bookreview_refresh": "Refresh",
         "bookreview_loading": "Loading…",
         "bookreview_js": {
             "priorities": {
@@ -617,7 +616,9 @@ STRINGS = {
             "floor_repo": "default",
             "floor_book": "this book's (default {repo})",
             "floor_reset": "back to default",
-            "floor_counts": "{apply} apply · {abstain} abstain · {dismiss} dismiss",
+            "floors_title": "Confidence floors",
+            "floor_counts": {"apply": "{count} apply", "abstain": "{count} abstain",
+                             "dismiss": "{count} dismiss"},
             "bands": {"apply": "Apply", "abstain": "Abstain", "dismiss": "Dismiss"},
             "band_head": "Suggested: {band} ({count})",
             "states": {"apply": "Apply", "abstain": "Abstain", "dismiss": "Dismiss"},
@@ -640,7 +641,6 @@ STRINGS = {
             "wording_judge": "Judge's wording",
             "wording_harness": "Vote's wording",
             "no_wording": "No wording applies as written; apply needs a hand edit.",
-            "overlaps": "Changes the same words as {count} other card(s); applying this moves them to abstain.",
             "moved": "Moved to abstain: {count}",
             "moot": "Its chapter is picked for re-translation ({id}).",
             "not_landing": "This edit would not land on the current text.",
@@ -651,14 +651,47 @@ STRINGS = {
             "approve_changed": "Not approved: the board changed since this page was drawn. Check it and approve again.",
             "in_reader": "Open in the reader",
             "notes": "Note: {notes}",
-            "filter_label": "Show",
+            "filter_state": "Suggested",
+            "filter_picks": "Picks",
+            "filter_type": "Type",
+            "filter_confidence": "Vote confidence",
             "filter_all": "All",
+            "filter_unpicked": "Not picked yet",
             "filter_changed": "Picked by you",
+            "filter_blocking": "Blocks approval",
+            "filter_linked": "Linked",
+            "group_title": "{count} linked findings",
+            "group_hint": "They change the same stretch of text, so decide them together. The result of "
+                          "your choices is at the bottom.",
+            "group_conflict": "Changes the same words as {list}: only one can be applied, and applying "
+                              "this one moves the other to abstain.",
+            "group_combines": "Can be applied together with {list}.",
+            "group_moved": "On abstain because you applied {other}.",
+            "group_result": "The text with these choices",
+            "group_working": "Working out the result…",
+            "group_unchanged": "Nothing is applied here, so the text stays as it is.",
+            "group_accept": "Accept this combination",
+            "group_accept_hint": "These edits would be made as one. Check the text above and accept it; "
+                                 "the board cannot be approved until you do.",
+            "save_retry": "Not saved yet: no connection. Trying again…",
+            "save_server_error": "Not saved yet: server error. Trying again…",
+            "at_least": "at least",
+            "below": "below",
+            "any": "any",
+            "show_all": "Show all findings",
+            "none_match": "No findings match these filters.",
+            "none_left": "No abstains left to pick here.",
+            "pages": "Pages",
+            "previous": "← Previous",
+            "next": "Next →",
+            "showing": "{from}–{to} of {count}",
+            "to_filters": "↑ Filters",
             "count_line": "{apply} apply · {abstain} abstain · {dismiss} dismiss · {picked} picked by you",
-            "not_landing_count": "{count} apply pick(s) would not land",
+            "blocking_count": "{count} block approval",
             "approve": "Approve the board",
-            "approve_hint": "Approving records exactly these choices: applies are written, dismissals "
-                            "are marked, abstained cards stay for later. Tell the agent in the chat; "
+            "approve_hint": "Approving covers the whole board, including findings the filters hide: "
+                            "applies are written, dismissals are marked, abstained cards stay for "
+                            "later. Tell the agent in the chat; "
                             "changing anything here withdraws the approval.",
             "approved": "Approved {at}. Tell the agent in the chat: it applies exactly this.",
             "approved_stale": "The board changed since you approved it. Approve again.",
@@ -1678,7 +1711,6 @@ STRINGS = {
                                "para cada caso. Elija las que quiera: lo que "
                                "cambiarían aparece al final. Nada cambia hasta que "
                                "usted lo apruebe y el agente lo aplique.",
-        "bookreview_refresh": "Actualizar",
         "bookreview_loading": "Cargando…",
         "bookreview_js": {
             "priorities": {
@@ -1768,7 +1800,9 @@ STRINGS = {
             "floor_repo": "predeterminado",
             "floor_book": "de este libro (predeterminado {repo})",
             "floor_reset": "volver al predeterminado",
-            "floor_counts": "{apply} aplicar · {abstain} abstenerse · {dismiss} descartar",
+            "floors_title": "Umbrales de confianza",
+            "floor_counts": {"apply": "{count} aplicar", "abstain": "{count} abstenerse",
+                             "dismiss": "{count} descartar"},
             "bands": {"apply": "Aplicar", "abstain": "Abstenerse", "dismiss": "Descartar"},
             "band_head": "Sugerido: {band} ({count})",
             "states": {"apply": "Aplicar", "abstain": "Abstenerse", "dismiss": "Descartar"},
@@ -1791,7 +1825,6 @@ STRINGS = {
             "wording_judge": "Redacción del juez",
             "wording_harness": "Redacción del voto",
             "no_wording": "Ninguna redacción se aplica tal cual; aplicar requiere editar a mano.",
-            "overlaps": "Cambia las mismas palabras que {count} tarjeta(s); aplicar esta las pasa a abstenerse.",
             "moved": "Pasadas a abstenerse: {count}",
             "moot": "Su capítulo está elegido para retraducir ({id}).",
             "not_landing": "Este cambio no cabría en el texto actual.",
@@ -1802,14 +1835,47 @@ STRINGS = {
             "approve_changed": "No se aprobó: el tablero cambió desde que se dibujó esta página. Revísalo y apruébalo otra vez.",
             "in_reader": "Abrir en el lector",
             "notes": "Nota: {notes}",
-            "filter_label": "Mostrar",
+            "filter_state": "Sugerido",
+            "filter_picks": "Elecciones",
+            "filter_type": "Tipo",
+            "filter_confidence": "Confianza del voto",
             "filter_all": "Todo",
+            "filter_unpicked": "Sin elegir",
             "filter_changed": "Elegidas por ti",
+            "filter_blocking": "Impiden aprobar",
+            "filter_linked": "Vinculados",
+            "group_title": "{count} hallazgos vinculados",
+            "group_hint": "Cambian el mismo tramo de texto, así que decídelos juntos. El resultado de "
+                          "tus elecciones está al final.",
+            "group_conflict": "Cambia las mismas palabras que {list}: solo uno se puede aplicar, y aplicar "
+                              "este pasa el otro a abstenerse.",
+            "group_combines": "Se puede aplicar junto con {list}.",
+            "group_moved": "En abstenerse porque aplicaste {other}.",
+            "group_result": "El texto con estas elecciones",
+            "group_working": "Calculando el resultado…",
+            "group_unchanged": "Aquí no se aplica nada, así que el texto queda igual.",
+            "group_accept": "Aceptar esta combinación",
+            "group_accept_hint": "Estos cambios se harían como uno solo. Revisa el texto de arriba y "
+                                 "acéptalo; el tablero no se puede aprobar hasta entonces.",
+            "save_retry": "Aún sin guardar: no hay conexión. Reintentando…",
+            "save_server_error": "Aún sin guardar: error del servidor. Reintentando…",
+            "at_least": "desde",
+            "below": "por debajo de",
+            "any": "cualquiera",
+            "show_all": "Mostrar todos los hallazgos",
+            "none_match": "Ningún hallazgo coincide con estos filtros.",
+            "none_left": "Aquí no quedan abstenciones sin elegir.",
+            "pages": "Páginas",
+            "previous": "← Anterior",
+            "next": "Siguiente →",
+            "showing": "{from}–{to} de {count}",
+            "to_filters": "↑ Filtros",
             "count_line": "{apply} aplicar · {abstain} abstenerse · {dismiss} descartar · {picked} elegidas por ti",
-            "not_landing_count": "{count} cambio(s) a aplicar no cabrían",
+            "blocking_count": "{count} impiden aprobar",
             "approve": "Aprobar el tablero",
-            "approve_hint": "Aprobar registra exactamente estas decisiones: se escriben los cambios, se "
-                            "marcan los descartes y lo abstenido queda para después. Avísale al agente "
+            "approve_hint": "Aprobar abarca todo el tablero, también los hallazgos que ocultan los "
+                            "filtros: se escriben los cambios, se marcan los descartes y lo "
+                            "abstenido queda para después. Avísale al agente "
                             "en el chat; cambiar algo aquí retira la aprobación.",
             "approved": "Aprobado {at}. Avísale al agente en el chat: aplica exactamente esto.",
             "approved_stale": "El tablero cambió desde que lo aprobaste. Apruébalo otra vez.",

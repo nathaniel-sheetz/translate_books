@@ -306,6 +306,25 @@ abstain (0.5) to confident dismiss (0.0).
 default state, each card with the judge's message, the vote and its reason, each
 wording in a sentence of context either side, and Apply / Abstain / Dismiss.
 
+It draws 20 cards at a time, because drawing every card of a big book on every
+click took seconds on a phone. The server still sends the whole board (gzipped);
+the filters and pages are the browser's.
+
+- It opens on the abstains the user has not picked yet. The filters are the
+  suggested state, the picks, the type, and a range of vote confidence ("at least"
+  includes its bound, "below" does not, as the floors do). They are kept for the
+  tab, so coming back from the reader returns to the same list and card.
+- A card stays where it is after a pick, even when it no longer matches; it leaves
+  when the filter or the page changes, or a floor moves a card.
+- Each count beside a floor filters to those cards. The bottom bar has "↑ Filters"
+  and, when some cards block the approval, a link that shows only those: an apply
+  that would not land, two applies on the same words (the vote can suggest both),
+  or a combination not accepted yet.
+- A pick shows at once. One save is out at a time; picks made meanwhile go together
+  in the next, and a save that found no connection, or got a server error page, is
+  sent again. A refused save loses its own picks, not the ones made behind it.
+- Approval is of the whole board, filtered out or not.
+
 - A card with no saved choice is on the default (outlined, "suggested"). Any
   click saves (`findings_board.json`), even one equal to the default, and then
   reads "you confirmed". "Back to suggested" removes the pick. An apply is saved
@@ -313,13 +332,19 @@ wording in a sentence of context either side, and Apply / Abstain / Dismiss.
   counts and the card says so.
 - Two wordings (the judge's and the vote's) get a radio; only the picked one is
   applied.
-- Cards whose possible edits touch the same characters are `overlaps_with` each
-  other. Saving one on apply moves the others off apply, and approval refuses two
-  applies that overlap. Two edits side by side that would together repeat a word
+- Cards whose possible edits cover some of the same text are linked
+  (`overlaps_with`) and drawn as one card per set (`groups`), with the text as the
+  choices in force would leave it. What decides is the words each edit really
+  changes (`hunks`). Apart, the edits are made as one (`combine`, inside `land`).
+  Where they meet, only one can be applied: saving it moves the other to abstain
+  (`moved_by`). Approval refuses two applies that conflict, and a combination
+  until every edit in it is a saved pick ("Accept this combination" saves them; it
+  is offered once no two cards in the set conflict).
+  Two edits side by side that would together repeat a word
   ("se fue a" + "a casa") are caught by `land`: the second does not land, and the
   page names the word.
 - Cards in a chapter a picked `retranslate` covers say so (`moot_by`).
-- A panel above the cards sets one confidence floor per type, with how many of
+- A panel above the cards (closed at first) sets one confidence floor per type, with how many of
   that type's cards each band holds. Moving one moves only the cards still on
   their default (a saved pick stays) and withdraws the approval; "back to
   default" removes the book's floor. Each change is logged as `{ts, floors}`.

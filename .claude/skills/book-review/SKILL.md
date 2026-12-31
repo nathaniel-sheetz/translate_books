@@ -208,13 +208,18 @@ object with a `_schema` block.
    present them inline instead and use `apply --select`.
 
    The findings page lists every open finding, sorted from the vote's most
-   confident apply down to its most confident dismiss, in three bands. Each card
+   confident apply down to its most confident dismiss, in three bands, 20 to a
+   page. It opens on the abstains not picked yet, so say so: the applies and
+   dismissals are behind its filters (suggested state, picks, type, confidence),
+   and approving covers them too. Each card
    shows the judge's message, the vote and its reason, the change in a sentence of
    context either side, and an Apply / Abstain / Dismiss control. The vote's
    default is outlined and tagged "suggested"; a click fills the user's pick (a
    pick equal to the default says "you confirmed"). A card with the judge's
    wording and the vote's own shows both, and a radio picks the one to apply.
-   Applying a card moves any card that changes the same words to abstain. The
+   Findings on the same stretch of text share one card ("Linked" filters to them)
+   that shows the text their choices give together: edits to different words are
+   combined, and applying one moves a card that changes the same words to abstain. The
    user approves the board as a whole at the bottom.
 
 8. **When they come back, `board` and `findings-board` again.** Patterns first:

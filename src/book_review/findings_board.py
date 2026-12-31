@@ -28,11 +28,15 @@ default, unsaved, and says so (``pick_void``).
 wording; only one can be applied, so ``wording`` picks it. A card with one
 usable wording has nothing to pick.
 
-**Overlaps.** Two cards whose edits touch the same characters of one chunk
-cannot both be applied. Saving one on apply moves the other off apply (to
-abstain), and the response names it. Two that only sit side by side can both be
-applied unless together they repeat a word ("se fue a" + "a casa"): :func:`land`
-finds that, for the page and for the apply.
+**Linked cards.** Cards whose edits cover some of the same characters of one chunk
+are shown together (``groups``). What matters is the words each edit really changes
+(:func:`hunks`): when those are apart, the edits combine into one
+(:func:`land`), and when they meet, only one can be applied. Saving one on apply
+then moves the other off apply (to abstain, with ``moved_by``), and the response
+names it. A combination is only approved once every edit in it is a saved pick, so
+nobody approves a merge they were not shown. Two edits that only sit side by side
+can both be applied unless together they repeat a word ("se fue a" + "a casa"):
+:func:`land` finds that, for the page and for the apply.
 
 **Floors by type.** Where a card with no saved choice starts is its vote against
 its type's floor (:func:`src.book_review.vote.floor_for`): the book's own from
@@ -51,9 +55,11 @@ a floor change as ``{ts, floors: {before, after}}``.
 
 from __future__ import annotations
 
+import difflib
 import functools
 import hashlib
 import json
+import re
 import threading
 from datetime import datetime
 from pathlib import Path
@@ -217,6 +223,64 @@ def record_for(texts: Texts, card: dict[str, Any], edit: dict[str, str]) -> Opti
     }
 
 
+_TOKEN = re.compile(r"\w+|\s+|[^\w\s]")
+
+
+@functools.lru_cache(maxsize=1024)
+def hunks(old: str, new: str) -> tuple[tuple[int, int, str], ...]:
+    """The parts of ``old`` the edit really changes: ``(start, end, replacement)``.
+
+    Two changes with only white space between them count as one.
+    """
+    a, b = _TOKEN.findall(old), _TOKEN.findall(new)
+    at = [0]
+    for token in a:
+        at.append(at[-1] + len(token))
+    out: list[tuple[int, int, str]] = []
+    for op, i1, i2, j1, j2 in difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes():
+        if op == "equal":
+            continue
+        start, end, words = at[i1], at[i2], "".join(b[j1:j2])
+        if out and not old[out[-1][1]:start].strip():
+            words = out[-1][2] + old[out[-1][1]:start] + words
+            start = out.pop()[0]
+        out.append((start, end, words))
+    return tuple(out)
+
+
+def _placed(record: dict[str, Any]) -> set[tuple[int, int, str]]:
+    base = record["chunk_offset_start"]
+    return {(base + s, base + e, words) for s, e, words in hunks(record["original_es"], record["corrected_es"])}
+
+
+def _share_text(a: dict[str, Any], b: dict[str, Any]) -> bool:
+    return (a["chunk_offset_start"] < b["chunk_offset_end"]
+            and b["chunk_offset_start"] < a["chunk_offset_end"])
+
+
+def conflict(a: Optional[dict[str, Any]], b: Optional[dict[str, Any]]) -> bool:
+    """Whether two edits of one chunk (records) cannot both be made: the words they
+    change meet, and they do not make the very same change there."""
+    if not a or not b or not _share_text(a, b):
+        return False
+    return any(x != y and x[0] <= y[1] and y[0] <= x[1] for x in _placed(a) for y in _placed(b))
+
+
+def combine(text: str, records: list[dict[str, Any]]) -> dict[str, Any]:
+    """One record that makes every one of these edits, none of which conflict."""
+    if len(records) == 1:
+        return records[0]
+    lo = min(r["chunk_offset_start"] for r in records)
+    hi = max(r["chunk_offset_end"] for r in records)
+    new = text[lo:hi]
+    for start, end, words in sorted(set().union(*map(_placed, records)), reverse=True):
+        new = new[:start - lo] + words + new[end - lo:]
+    return {**records[0], "original_es": text[lo:hi], "corrected_es": new,
+            "chunk_offset_start": lo, "chunk_offset_end": hi, "source": f"{SOURCE}:combined",
+            "rule": " + ".join(dict.fromkeys(r["rule"] for r in records if r.get("rule"))) or None,
+            "message": " | ".join(dict.fromkeys(r["message"] for r in records if r.get("message"))) or None}
+
+
 def already_in(text: str, edit: dict[str, str]) -> bool:
     """The edit is made: the new words are in the chunk and the old ones only inside them."""
     old, new = edit["old"], edit["new"]
@@ -251,6 +315,10 @@ def _repeated(text: str, records: list[dict[str, Any]]) -> Optional[str]:
 def land(chunk, items: list[tuple[str, dict[str, Any]]]):
     """Apply ``(card key, record)`` edits to a copy of ``chunk``.
 
+    Edits that cover the same text without changing the same words are made as one
+    (:func:`combine`): their cards come back with one record, the same object. Of two
+    that conflict, the first in the text is made and the other left out.
+
     Returns ``(updated chunk, landed items, {key: words | None})``. The last names
     the cards left out: with the words that card would repeat beside another
     edit, or ``None`` when its edit did not land.
@@ -262,22 +330,37 @@ def land(chunk, items: list[tuple[str, dict[str, Any]]]):
         updated, _n, applied = apply_to_chunk(chunk.model_copy(deep=True), records)
         return updated, [batch[i] for i in sorted(applied)]
 
-    ordered = sorted(items, key=lambda item: item[1]["chunk_offset_start"])
+    def by_card(units):
+        return [(key, record) for keys, record in units for key in keys]
+
+    refused: dict[str, Optional[str]] = {}
+    clusters: list[list[tuple[str, dict[str, Any]]]] = []
+    for key, record in sorted(items, key=lambda item: item[1]["chunk_offset_start"]):
+        if clusters and record["chunk_offset_start"] < max(r["chunk_offset_end"] for _k, r in clusters[-1]):
+            if any(conflict(record, r) for _k, r in clusters[-1]):
+                refused[key] = None
+            else:
+                clusters[-1].append((key, record))
+        else:
+            clusters.append([(key, record)])
+    text = chunk.translated_text or ""
+    ordered = [([k for k, _r in cluster], combine(text, [r for _k, r in cluster])) for cluster in clusters]
+
     updated, landed = attempt(ordered)
-    done = {k for k, _r in landed}
-    refused: dict[str, Optional[str]] = {k: None for k, _r in ordered if k not in done}
+    done = {k for k, _r in by_card(landed)}
+    refused.update({k: None for k, _r in by_card(ordered) if k not in done})
     if _repeated(updated.translated_text or "", [r for _k, r in landed]) is None:
-        return updated, landed, refused
-    kept: list[tuple[str, dict[str, Any]]] = []
+        return updated, by_card(landed), refused
+    kept: list[tuple[list[str], dict[str, Any]]] = []
     for item in landed:
         trial, fitted = attempt(kept + [item])
         words = _repeated(trial.translated_text or "", [r for _k, r in fitted])
         if words or len(fitted) <= len(kept):
-            refused[item[0]] = words
+            refused.update({key: words for key in item[0]})
         else:
             kept.append(item)
     updated, landed = attempt(kept)
-    return updated, landed, refused
+    return updated, by_card(landed), refused
 
 
 def edit_context(texts: Texts, card: dict[str, Any], edit: dict[str, str]) -> Optional[dict[str, str]]:
@@ -314,6 +397,45 @@ def overlaps(texts: Texts, cards: list[dict[str, Any]]) -> dict[str, list[str]]:
                     out.setdefault(k1, set()).add(k2)
                     out.setdefault(k2, set()).add(k1)
     return {k: sorted(v) for k, v in out.items()}
+
+
+def linked_groups(clashes: dict[str, list[str]]) -> list[list[str]]:
+    """The cards :func:`overlaps` ties together, directly or through another."""
+    out: list[list[str]] = []
+    seen: set[str] = set()
+    for key in sorted(clashes):
+        if key in seen:
+            continue
+        group, todo = [], [key]
+        while todo:
+            at = todo.pop()
+            if at not in seen:
+                seen.add(at)
+                group.append(at)
+                todo += clashes.get(at, [])
+        out.append(sorted(group))
+    return out
+
+
+def standoffs(texts: Texts, cards: list[dict[str, Any]], choices: dict[str, dict], picks: dict[str, dict],
+              clashes: dict[str, list[str]]) -> tuple[list[tuple[str, str]], list[tuple[str, str]]]:
+    """``(pairs on apply that conflict, pairs on apply that combine but were not all
+    picked)``: what an approval refuses."""
+    by_key = {c["key"]: c for c in cards}
+    fighting, unseen = [], []
+    for a in sorted(clashes):
+        for b in clashes[a]:
+            if a > b or not choices[a]["state"] == choices[b]["state"] == fvote.VERDICT_APPLY:
+                continue
+            ra, rb = (record_for(texts, by_key[k], chosen_edit(by_key[k], choices[k]) or {"old": "", "new": ""})
+                      for k in (a, b))
+            if not ra or not rb or not _share_text(ra, rb):
+                continue
+            if conflict(ra, rb):
+                fighting.append((a, b))
+            elif a not in picks or b not in picks:
+                unseen.append((a, b))
+    return fighting, unseen
 
 
 # ── fingerprint, save, approve ───────────────────────────────────────────────
@@ -392,8 +514,8 @@ def _locked(fn):
 def save(project_dir: Path, choices: dict[str, Any]) -> dict[str, Any]:
     """Store the page's choices for the cards it names; any change drops the approval.
 
-    A card saved on apply moves every overlapping card that is on apply to
-    abstain; ``moved`` names them.
+    A card saved on apply moves every card on apply whose edit conflicts with its own
+    to abstain; ``moved`` names them. An edit it can be combined with stays.
     """
     project_dir = Path(project_dir)
     doc = fvote.load_votes(project_dir)
@@ -425,14 +547,18 @@ def save(project_dir: Path, choices: dict[str, Any]) -> dict[str, Any]:
         texts = Texts(project_dir)
         clashes = overlaps(texts, cards)
         in_force = effective_choices(cards, board["choices"], board["floors"])
+        def record(key):
+            return record_for(texts, by_key[key], chosen_edit(by_key[key], in_force[key]) or {"old": "", "new": ""})
+
         for key in applying:
             for other in clashes.get(key, []):
+                if in_force[other]["state"] != fvote.VERDICT_APPLY or not conflict(record(key), record(other)):
+                    continue
                 if other in applying:
                     return {"status": "error",
                             "problems": [f"{key} and {other} change the same words: apply one"]}
-                if in_force[other]["state"] == fvote.VERDICT_APPLY:
-                    board["choices"][other] = {**in_force[other], "state": fvote.VERDICT_ABSTAIN}
-                    moved.append(other)
+                board["choices"][other] = {**in_force[other], "state": fvote.VERDICT_ABSTAIN, "moved_by": key}
+                moved.append(other)
     if board["choices"] != before:
         board["approved"] = None
     board["saved_at"] = datetime.now().isoformat(timespec="seconds")
@@ -526,12 +652,13 @@ def approve(project_dir: Path, *, shown: Optional[str] = None) -> dict[str, Any]
                 "problems": ["the board changed since this page was drawn; check it and approve again"]}
     cards = _open_cards(project_dir, doc)
     in_force = effective_choices(cards, board["choices"], board["floors"])
-    clashes = overlaps(Texts(project_dir), cards)
-    both = sorted({tuple(sorted((k, o))) for k, others in clashes.items() for o in others
-                   if in_force[k]["state"] == in_force[o]["state"] == fvote.VERDICT_APPLY})
-    if both:
+    texts = Texts(project_dir)
+    both, unseen = standoffs(texts, cards, in_force, live_picks(cards, board["choices"], board["floors"]),
+                             overlaps(texts, cards))
+    if both or unseen:
         return {"status": "error",
-                "problems": [f"{a} and {b} change the same words: apply one" for a, b in both]}
+                "problems": [f"{a} and {b} change the same words: apply one" for a, b in both]
+                + [f"{a} and {b} would be combined: check the result and accept it" for a, b in unseen]}
     board["approved"] = {"fingerprint": current,
                          "at": datetime.now().isoformat(timespec="seconds")}
     _write(project_dir, board)
@@ -611,6 +738,31 @@ def band(state: str) -> int:
     return {fvote.VERDICT_APPLY: 0, fvote.VERDICT_ABSTAIN: 1, fvote.VERDICT_DISMISS: 2}[state]
 
 
+def _group_view(texts: Texts, by_key: dict[str, dict], keys: list[str], choices: dict[str, dict],
+                landing: dict[str, dict]) -> dict[str, Any]:
+    """Linked cards in text order, the stretch they share as it is and as the choices in
+    force would leave it, and which of them (each in its chosen wording) conflict."""
+    from src.quotations.board import context_window
+
+    text = texts.text(by_key[keys[0]]["chunk_id"])
+    spans = {k: [s for s in (span(texts, by_key[k], e) for e in wordings(by_key[k]).values()) if s]
+             for k in keys}
+    keys = sorted(keys, key=lambda k: (min(spans[k]), k))
+    records = {k: record_for(texts, by_key[k], chosen_edit(by_key[k], choices[k]) or {"old": "", "new": ""})
+               for k in keys}
+    lo, hi, cut_left, cut_right = context_window(text, min(s for k in keys for s, _e in spans[k]),
+                                                 max(e for k in keys for _s, e in spans[k]), sentences=0)
+    head, tail = ("…" if cut_left else ""), ("…" if cut_right else "")
+    after = text[lo:hi]
+    made = {id(landing[k]): landing[k] for k in keys if k in landing}
+    for record in sorted(made.values(), key=lambda r: -r["chunk_offset_start"]):
+        after = (after[:record["chunk_offset_start"] - lo] + record["corrected_es"]
+                 + after[record["chunk_offset_end"] - lo:])
+    return {"keys": keys, "before": head + text[lo:hi].strip() + tail, "after": head + after.strip() + tail,
+            "conflicts": [[a, b] for i, a in enumerate(keys) for b in keys[i + 1:]
+                          if conflict(records[a], records[b])]}
+
+
 def build(project_dir: Path) -> dict[str, Any]:
     """Everything the page draws: cards in default-band order, most confident first."""
     project_dir = Path(project_dir)
@@ -644,14 +796,19 @@ def build(project_dir: Path) -> dict[str, Any]:
                 per_chunk.setdefault(card["chunk_id"], []).append((card["key"], record))
     lands: set[str] = set(made)
     repeats: dict[str, str] = {}
+    landing: dict[str, dict] = {}
     for chunk_id, items in per_chunk.items():
         _updated, landed, refused = land(texts.chunk(chunk_id), items)
         lands.update(k for k, _r in landed)
+        landing.update(landed)
         repeats.update({k: words for k, words in refused.items() if words})
+    fighting, unseen = standoffs(texts, cards, choices, picks, clashes)
+    blocks = {k: "combine" for pair in unseen for k in pair if k not in picks}
+    blocks.update({k: "conflict" for pair in fighting for k in pair})
 
     views = []
     counts: dict[str, Any] = {"cards": len(cards), "apply": 0, "abstain": 0, "dismiss": 0,
-                              "picked": 0, "confirmed": 0, "not_landing": 0, "new": 0,
+                              "picked": 0, "confirmed": 0, "not_landing": 0, "blocking": 0, "new": 0,
                               "by_judge": {}, "by_default": {"apply": 0, "abstain": 0, "dismiss": 0},
                               "by_judge_default": {}}
     for card in cards:
@@ -689,6 +846,9 @@ def build(project_dir: Path) -> dict[str, Any]:
         view["overlaps_with"] = clashes.get(key, [])
         view["moot_by"] = moot.get(card["chapter_id"])
         view["lands"] = key in lands if choice["state"] == fvote.VERDICT_APPLY else None
+        # What stops an approval at this card, and which pick took it off apply.
+        view["blocks"] = blocks.get(key) or ("lands" if view["lands"] is False else None)
+        view["moved_by"] = (board["choices"][key].get("moved_by") if saved else None)
         view["already_in"] = key in made
         view["repeats"] = repeats.get(key)
         view["reader_url"] = _reader_url(project_dir, card, text)
@@ -700,6 +860,7 @@ def build(project_dir: Path) -> dict[str, Any]:
         counts["new"] += int(card["source"] == "harness")
         if view["lands"] is False:
             counts["not_landing"] += 1
+        counts["blocking"] += int(bool(view["blocks"]))
         counts["by_judge"][card["judge"]] = counts["by_judge"].get(card["judge"], 0) + 1
         per = counts["by_judge_default"].setdefault(card["judge"], {"apply": 0, "abstain": 0, "dismiss": 0})
         per[default["state"]] += 1
@@ -725,6 +886,8 @@ def build(project_dir: Path) -> dict[str, Any]:
                         for judge in sorted(counts["by_judge"])},
         },
         "cards": views,
+        "groups": [_group_view(texts, {c["key"]: c for c in cards}, keys, choices, landing)
+                   for keys in linked_groups(clashes)],
         "counts": counts,
         "decided_before": done_count,
         "saved_at": board["saved_at"],
@@ -745,7 +908,7 @@ def summary(project_dir: Path) -> dict[str, Any]:
     return {
         "cards": state["counts"]["cards"],
         "counts": {k: state["counts"][k] for k in ("apply", "abstain", "dismiss", "picked",
-                                                   "confirmed", "not_landing", "new")},
+                                                   "confirmed", "not_landing", "blocking", "new")},
         "by_default": state["counts"]["by_default"],
         "floors": {j: f["floor"] for j, f in state["floors"]["by_type"].items()},
         "approved": problem is None,

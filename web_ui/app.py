@@ -8,6 +8,7 @@ Provides the pipeline dashboard and bilingual reader:
 """
 
 import functools
+import gzip
 import ipaddress
 import json
 import math
@@ -3240,6 +3241,19 @@ def _findings_board_route(view):
     return wrapper
 
 
+def _findings_state(state: dict):
+    """The board's state as JSON, gzipped when the browser takes it.
+
+    Every reply carries all the cards, so that an approval is of the whole board
+    the page holds; on a big book that is most of a megabyte per click."""
+    response = jsonify(state)
+    response.vary.add("Accept-Encoding")
+    if request.accept_encodings["gzip"] > 0:
+        response.set_data(gzip.compress(response.get_data(), compresslevel=5))
+        response.headers["Content-Encoding"] = "gzip"
+    return response
+
+
 @app.route("/book-review/<project_id>/findings")
 def findings_board_page(project_id):
     """One book's findings: confirm or overrule the vote, read the diffs, approve."""
@@ -3264,7 +3278,7 @@ def findings_board_state(project_id):
     project_dir, error = _book_review_dir(project_id)
     if error:
         return error
-    return jsonify(fboard.build(project_dir))
+    return _findings_state(fboard.build(project_dir))
 
 
 @app.route("/api/project/<project_id>/book-review/findings/choices", methods=["POST"])
@@ -3295,7 +3309,7 @@ def findings_board_choices(project_id):
         moved = saved.get("moved") or []
     state = fboard.build(project_dir)
     state["moved"] = moved
-    return jsonify(state)
+    return _findings_state(state)
 
 
 @app.route("/api/project/<project_id>/book-review/findings/approve", methods=["POST"])
@@ -3320,7 +3334,7 @@ def findings_board_approve(project_id):
         if done["status"] != "ok":
             return (jsonify({"error": "; ".join(done["problems"]), "problems": done["problems"]}),
                     409 if done.get("stale") else 400)
-    return jsonify(fboard.build(project_dir))
+    return _findings_state(fboard.build(project_dir))
 
 
 # ---------------------------------------------------------------------------

@@ -42,6 +42,11 @@
     padding-bottom: 88px;
 }
 
+/* The script holds the scroll itself (Safari has no anchoring to do it). */
+#fb-board {
+    overflow-anchor: none;
+}
+
 .fb-page .nav-header {
     flex-wrap: wrap;
     gap: 8px;
@@ -60,25 +65,6 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-}
-
-.fb-tabs {
-    display: inline-flex;
-    border: 1px solid var(--fb-line);
-    border-radius: 6px;
-    overflow: hidden;
-}
-
-.fb-tabs a {
-    padding: 4px 12px;
-    text-decoration: none;
-    color: inherit;
-    font-size: 0.9rem;
-}
-
-.fb-tabs a[aria-current="page"] {
-    background: var(--fb-line);
-    font-weight: 600;
 }
 
 .fb-subtitle,
@@ -130,7 +116,20 @@
 }
 
 .fb-floor-counts {
+    display: inline-flex;
+    flex-wrap: wrap;
+    gap: 4px;
     margin-left: auto;
+}
+
+.fb-floors summary {
+    cursor: pointer;
+    font-weight: 600;
+}
+
+.fb-controls,
+.fb-list {
+    scroll-margin-top: 12px;
 }
 
 .fb-filters {
@@ -138,8 +137,36 @@
     flex-wrap: wrap;
     align-items: center;
     gap: 6px;
-    margin: 16px 0 8px;
+    margin: 8px 0;
     font-size: 0.88rem;
+}
+
+.fb-filter-label {
+    min-width: 5.5rem;
+    color: var(--text-muted, #6b6860);
+}
+
+.fb-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.fb-pager {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin: 16px 0;
+}
+
+.fb-pager .fb-btn {
+    margin-left: 0;
+}
+
+.fb-pager-where {
+    color: var(--text-muted, #6b6860);
+    font-size: 0.9rem;
 }
 
 .fb-filter {
@@ -150,6 +177,11 @@
     padding: 2px 10px;
     cursor: pointer;
     font: inherit;
+}
+
+.fb-filter:disabled {
+    opacity: 0.5;
+    cursor: default;
 }
 
 .fb-filter.is-on {
@@ -181,6 +213,54 @@
 .fb-card.fb-state-abstain { border-left-color: var(--fb-abstain); }
 .fb-card.fb-state-dismiss { border-left-color: var(--fb-dismiss); }
 .fb-card.fb-state-dismiss .fb-wordings { opacity: 0.6; }
+
+/* A linked set: one card, a section per finding, the joint result at the end. */
+.fb-group {
+    border-left-color: var(--fb-new);
+}
+
+.fb-group-title {
+    margin: 0;
+    font-size: 1rem;
+    color: var(--fb-new);
+}
+
+.fb-member {
+    margin: 12px 0;
+    padding: 10px 12px;
+    border: 1px solid var(--fb-line);
+    border-left: 4px solid var(--fb-line);
+    border-radius: 6px;
+    scroll-margin-top: 80px;
+}
+
+.fb-member.fb-state-apply { border-left-color: var(--fb-apply); }
+.fb-member.fb-state-abstain { border-left-color: var(--fb-abstain); }
+.fb-member.fb-state-dismiss { border-left-color: var(--fb-dismiss); }
+.fb-member.fb-state-dismiss .fb-wordings { opacity: 0.6; }
+
+.fb-letter {
+    border-radius: 4px;
+    padding: 0 7px;
+    background: var(--fb-new);
+    color: #fff;
+    font-weight: 700;
+}
+
+[data-theme="dark"] .fb-letter { color: #111; }
+
+.fb-result {
+    display: grid;
+    gap: 6px;
+    margin-top: 12px;
+    padding-top: 10px;
+    border-top: 1px solid var(--fb-line);
+}
+
+.fb-result.is-pending .fb-diff,
+.fb-result.is-pending .fb-context { opacity: 0.45; }
+
+.fb-result .fb-accept { margin: 0; justify-self: start; }
 
 .fb-card-head {
     display: flex;
@@ -420,6 +500,19 @@
     z-index: 10;
 }
 
+/* `display: flex` above otherwise wins over the UA `[hidden]` rule. */
+.fb-bar[hidden] {
+    display: none;
+}
+
+.fb-bar .fb-btn-top {
+    margin-left: 0;
+}
+
+.fb-bar-stuck {
+    color: var(--fb-warn);
+}
+
 .fb-bar-save {
     color: var(--text-muted, #6b6860);
 }
@@ -448,6 +541,20 @@
 }
 
 @media (max-width: 600px) {
-    .fb-seg { min-width: 0; padding: 6px 10px; }
+    .fb-seg { min-width: 0; min-height: 44px; padding: 6px 10px; }
     .fb-card-head .fb-link { margin-left: 0; }
+    .fb-member { padding: 8px; }
+    .fb-filter { min-height: 44px; padding: 2px 12px; }
+    .fb-filters { flex-wrap: nowrap; margin: 4px 0; }
+    .fb-filters:last-child { flex-wrap: wrap; }
+    .fb-filter-label { flex: none; min-width: 4.6rem; max-width: 4.6rem; }
+    .fb-chips { flex: 1; min-width: 0; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+    .fb-chips .fb-filter { flex: none; }
+    .fb-floor-select { min-height: 44px; }
+    .fb-floor-counts { margin-left: 0; }
+    .fb-btn { min-height: 44px; }
+    .fb-bar { gap: 6px 10px; padding: 6px 12px; font-size: 0.82rem; }
+    .fb-bar-count { flex: 1 1 0; min-width: 9rem; }
+    .fb-bar .fb-btn { padding: 6px 12px; }
+    .nav-page.fb-page { padding-bottom: 140px; }
 }
