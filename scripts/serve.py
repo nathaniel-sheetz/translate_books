@@ -80,8 +80,25 @@ def _setup_logging() -> logging.Handler:
     return handler
 
 
+def _normal_priority() -> None:
+    """Undo the below-normal priority Task Scheduler starts a task with.
+
+    Under it, any job that fills the CPU starves the server: on 2026-12-30 a page
+    that takes 0.5 s took 141 s. The children it starts inherit the change."""
+    if sys.platform != "win32":
+        return
+    import ctypes
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.GetCurrentProcess.restype = ctypes.c_void_p
+    kernel32.SetPriorityClass.argtypes = (ctypes.c_void_p, ctypes.c_uint32)
+    if not kernel32.SetPriorityClass(kernel32.GetCurrentProcess(), 0x20):  # NORMAL_PRIORITY_CLASS
+        logging.getLogger("serve").warning("could not set the priority: error %s", ctypes.get_last_error())
+
+
 def main() -> None:
     handler = _setup_logging()
+    _normal_priority()
 
     # web_ui/app.py prints its banner and a handful of diagnostics to stdout.
     stream = _LogStream(handler)
