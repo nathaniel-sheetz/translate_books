@@ -1,0 +1,25 @@
+/* The Patterns / Findings toggle, on both pages of a book's review. */
+.review-tabs {
+    --tabs-line: rgba(0, 0, 0, 0.12);
+    display: inline-flex;
+    flex: none;
+    border: 1px solid var(--tabs-line);
+    border-radius: 6px;
+    overflow: hidden;
+}
+
+[data-theme="dark"] .review-tabs {
+    --tabs-line: rgba(255, 255, 255, 0.14);
+}
+
+.review-tabs a {
+    padding: 4px 12px;
+    text-decoration: none;
+    color: inherit;
+    font-size: 0.9rem;
+}
+
+.review-tabs a[aria-current="page"] {
+    background: var(--tabs-line);
+    font-weight: 600;
+}

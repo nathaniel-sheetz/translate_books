@@ -561,7 +561,8 @@ _FINDINGS_BOARD_SCHEMA = {
     "cards": "open cards on the board",
     "counts": "{apply, abstain, dismiss}: the choices in force; picked: cards the user "
     "clicked; confirmed: picks equal to the model's default; not_landing: apply picks whose "
-    "edit would not land; new: findings the vote added",
+    "edit would not land; blocking: cards that stop an approval (one that would not land, two "
+    "that conflict, a combination not accepted yet); new: findings the vote added",
     "by_default": "the model's defaults, before any pick",
     "approved": "true when the board is approved and still matches the text",
     "not_approved_because": "why there is nothing to apply yet",

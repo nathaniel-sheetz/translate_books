@@ -12,6 +12,9 @@ evaluation; then per chapter recombine and realign (which re-anchors annotations
   current text, or would repeat a word beside another edit, is reported and
   skipped, never forced. A chunk someone edited after the plan was made is left
   as they saved it, and its cards are skipped.
+- **Linked cards are written as one edit** when the words they change are apart
+  (:func:`src.book_review.findings_board.combine`); each card keeps its own ledger
+  row and mark.
 - **Resumable.** An edit already in the text (its new words present, its old
   ones gone) is recorded as applied without being written again, and a chapter
   whose alignment is older than its chunks gets its recombine/realign tail on
@@ -227,7 +230,9 @@ def apply(project_dir: Path, *, yes: bool = False, no_realign: bool = False) -> 
         chapter_id = items[0][1]["chapter_id"]
         chunk_path = project_dir / "chunks" / f"{chunk_id}.json"
         updated, landed, refused = fboard.land(texts.chunk(chunk_id), items)
-        records = [{k: v for k, v in r.items() if k != "card"} for _k, r in landed]
+        # Combined cards share one record: one edit was made, so one is archived.
+        records = [{k: v for k, v in r.items() if k != "card"}
+                   for r in {id(r): r for _k, r in landed}.values()]
         _write_chunk_snapshot(project_dir, chapter_id, chunk_id, chunk_path, stamp)
         # Read again right before the save: an edit made in the reader since the
         # plan must survive.
@@ -240,7 +245,7 @@ def apply(project_dir: Path, *, yes: bool = False, no_realign: bool = False) -> 
         save_chunk(updated, chunk_path)
         texts.chunks[chunk_id] = updated
         archive_applied_records(project_dir, records, applied_at=ts)
-        archived += len(landed)
+        archived += len(records)
         mark_evaluation_stale(project_dir, chunk_id, "translated_text edited by book-review findings apply")
         if chapter_id not in affected:
             affected.append(chapter_id)
