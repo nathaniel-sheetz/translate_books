@@ -46,7 +46,9 @@
     var waiting = none();
     var sending = null;
     var issued = 0;
+    var refused = null;     // why a save was refused, until the picks behind it are saved too
     var RETRY_MS = 4000;
+    var SERVER_RETRY_MS = 15000;
     var arrived = false;
     var bar = document.getElementById('fb-bar');
     var barCount = document.getElementById('fb-bar-count');
@@ -277,7 +279,13 @@
             body: JSON.stringify(payload),
             keepalive: true
         }).then(function (response) {
-            return response.json().then(function (json) { return { ok: response.ok, status: response.status, json: json }; });
+            return response.text().then(function (text) {
+                try {
+                    return { ok: response.ok, status: response.status, json: JSON.parse(text) };
+                } catch (e) {  // an error page, not an answer from the board
+                    return { ok: false, status: response.status, json: {}, unreadable: true };
+                }
+            });
         });
     }
 
@@ -300,6 +308,14 @@
         Object.keys(since.reset).forEach(function (key) { delete waiting.choices[key]; });
     }
 
+    function retryLater(batch, message, ms) {
+        sending = null;
+        putBack(batch);
+        refresh();
+        barSave.textContent = message;
+        setTimeout(save, ms);
+    }
+
     function save() {
         issued += 1;
         refresh();
@@ -307,12 +323,13 @@
         var batch = sending = waiting;
         waiting = none();
         post('/choices', payloadOf(batch)).then(function (reply) {
+            if (reply.unreadable) return retryLater(batch, S.save_server_error, SERVER_RETRY_MS);
             sending = null;
             issued += 1;
             if (!reply.ok) {
                 // Refused, so what the page shows is not what is saved: draw what is.
-                barSave.textContent = fill(S.save_failed, { error: reply.json.error || '?' });
-                waiting = none();
+                // Picks made since were not part of it; load() sends them.
+                refused = barSave.textContent = fill(S.save_failed, { error: reply.json.error || '?' });
                 load();
                 return;
             }
@@ -321,13 +338,10 @@
             showWaiting();
             if (!isEmpty(waiting)) return save();
             refresh();
-            barSave.textContent = moved.length ? fill(S.moved, { count: moved.length }) : S.saved;
+            barSave.textContent = refused || (moved.length ? fill(S.moved, { count: moved.length }) : S.saved);
+            refused = null;
         }, function () {
-            sending = null;
-            putBack(batch);
-            refresh();
-            barSave.textContent = S.save_retry;
-            setTimeout(save, RETRY_MS);
+            retryLater(batch, S.save_retry, RETRY_MS);
         });
     }
 
@@ -358,7 +372,9 @@
             .map(function (pair) { return pair[0] === key ? pair[1] : pair[0]; });
     }
 
+    /* A card not redrawn since the last reply still holds the object from before it. */
     function put(card, state, wording) {
+        card = byKey[card.key];
         var choice = { state: state, wording: wording || card.choice.wording };
         if (state === 'apply') {
             // The server moves these off apply too; in one save it would refuse both.
@@ -380,6 +396,7 @@
     }
 
     function resetCard(card) {
+        card = byKey[card.key];
         delete waiting.choices[card.key];
         waiting.reset[card.key] = true;
         showPick(card, card.default, false);
@@ -411,7 +428,7 @@
                 load();
             } else {
                 updateBar();
-                barSave.textContent = fill(S.save_failed, { error: reply.json.error || '?' });
+                barSave.textContent = fill(S.save_failed, { error: reply.json.error || reply.status });
             }
             if (!isEmpty(waiting)) save();
         }, function (err) {
@@ -482,7 +499,7 @@
                 radio.name = 'w-' + card.key;
                 radio.checked = card.choice.wording === w.id;
                 radio.addEventListener('change', function () {
-                    choose(card, card.choice.state, w.id);
+                    choose(card, byKey[card.key].choice.state, w.id);
                 });
                 head.appendChild(radio);
             }
@@ -524,7 +541,10 @@
         } else {
             result.appendChild(diffBlock(group.before, group.after));
         }
-        if (group.keys.some(function (key) { return byKey[key].blocks === 'combine'; })) {
+        var blocked = group.keys.map(function (key) { return byKey[key].blocks; });
+        // Accepting is of the text shown: not while it is being worked out, nor while
+        // two cards conflict, when accepting would also pick between them.
+        if (!group.pending && blocked.indexOf('combine') >= 0 && blocked.indexOf('conflict') < 0) {
             result.appendChild(el('p', 'fb-warn', S.group_accept_hint));
             var accept = el('button', 'fb-btn fb-btn-primary fb-accept', S.group_accept);
             accept.type = 'button';
@@ -602,11 +622,10 @@
             if (card.wordings.length && beside.length) {
                 node.appendChild(el('p', 'fb-note', fill(S.group_combines, { list: letters(group, beside) })));
             }
-            if (card.moved_by && group.keys.indexOf(card.moved_by) >= 0) {
+            if (card.moved_by && group.keys.indexOf(card.moved_by) >= 0 &&
+                byKey[card.moved_by].choice.state === 'apply') {
                 node.appendChild(el('p', 'fb-warn', fill(S.group_moved, { other: letter(group, card.moved_by) })));
             }
-        } else if (card.overlaps_with && card.overlaps_with.length) {
-            node.appendChild(el('p', 'fb-warn', fill(S.overlaps, { count: card.overlaps_with.length })));
         }
         if (card.moot_by) node.appendChild(el('p', 'fb-warn', fill(S.moot, { id: card.moot_by })));
         if (card.pick_void) node.appendChild(el('p', 'fb-warn', S.pick_void));
@@ -932,6 +951,7 @@
         }).then(function (json) {
             if (mine !== issued) return;
             take(json);
+            showWaiting();
             // Only on arrival: coming back to the tab must not jump to the card again.
             var hash = arrived ? '' : decodeURIComponent(location.hash.slice(1));
             if (hash.indexOf('card-') === 0 && data.status === 'ok') {
@@ -942,6 +962,7 @@
             var target = hash && document.getElementById(hash);
             if (target) target.scrollIntoView({ block: 'center' });
             arrived = true;
+            if (isEmpty(waiting)) refused = null; else save();
         }).catch(function (err) {
             if (mine !== issued) return;
             board.innerHTML = '';

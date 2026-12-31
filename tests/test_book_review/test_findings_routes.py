@@ -8,7 +8,7 @@ import json
 import pytest
 
 from src.book_review import findings_board as fboard
-from tests.test_book_review.test_vote import FILT, KEPT, RETR, book, voted  # noqa: F401
+from tests.test_book_review.test_vote import FILT, KEPT, RETR, _linked, _three_linked, book, voted  # noqa: F401
 
 API = "/api/project/votebook/book-review/findings"
 
@@ -194,3 +194,124 @@ def test_quick_picks_show_at_once_and_go_out_together(phone, voted):  # noqa: F8
     assert [len(save["choices"]) for save in saves] == [1, 2]
     assert {c["state"] for c in fboard.load(voted.dir)["choices"].values()} == {"dismiss"}
     assert set(fboard.load(voted.dir)["choices"]) == {KEPT, RETR, FILT}
+
+
+BAR = "document.getElementById('fb-bar-save').textContent"
+
+
+def _show_all(page, entries):
+    page.locator(".fb-controls .fb-chips").first.locator("button").first.click()  # suggested: all
+    page.wait_for_function(f"document.querySelectorAll('.fb-entry').length === {entries}")
+
+
+def _pick(page, key, state):
+    """Click, and say at once (before any reply) how the button and the count look."""
+    return page.evaluate("""([key, state]) => {
+        const button = () => document.getElementById('card-' + key).querySelector('.fb-seg-' + state);
+        button().click();
+        return [button().classList.contains('is-picked'), document.getElementById('fb-bar-count').textContent];
+    }""", [key, state])
+
+
+def _saved(page):
+    page.wait_for_function(f"{BAR} === 'Saved' || {BAR}.startsWith('Moved')")
+
+
+def _first_save(page, answer):
+    """The page's first save gets ``answer(route)``; the ones after it reach the server."""
+    seen = []
+
+    def handle(route):
+        seen.append(route.request.post_data_json)
+        if len(seen) == 1:
+            answer(route)
+        else:
+            route.fallback()
+
+    page.route("**/findings/choices", handle)
+    return seen
+
+
+def test_a_pick_after_a_reply_shows_at_once_too(phone):
+    _show_all(phone, 3)
+    _pick(phone, KEPT, "dismiss")
+    _saved(phone)
+    # This card was not redrawn by that reply.
+    picked, count = _pick(phone, FILT, "dismiss")
+    assert picked and "2 picked" in count
+    _saved(phone)
+
+
+def test_a_refused_save_keeps_the_picks_made_behind_it(phone, voted):  # noqa: F811
+    seen = _first_save(phone, lambda route: route.fulfill(status=400, json={"error": "no open card: gone"}))
+    _show_all(phone, 3)
+    phone.evaluate("""keys => keys.forEach(key =>
+        document.getElementById('card-' + key).querySelector('.fb-seg-dismiss').click())""", [KEPT, FILT])
+    phone.wait_for_function(f"{BAR}.includes('no open card') && !document.getElementById('fb-approve').disabled")
+    assert [list(save["choices"]) for save in seen] == [[KEPT], [FILT]]
+    assert set(fboard.load(voted.dir)["choices"]) == {FILT}
+    # The refused pick is not drawn as if it were saved.
+    assert phone.locator(".fb-seg.is-picked").count() == 1
+
+
+def test_a_server_error_page_is_named_and_keeps_the_picks(phone, voted):  # noqa: F811
+    seen = _first_save(phone, lambda route: route.fulfill(status=500, content_type="text/html", body="<h1>Oops</h1>"))
+    _show_all(phone, 3)
+    _pick(phone, KEPT, "dismiss")
+    phone.wait_for_function(f"{BAR}.includes('server error')")
+    assert phone.locator("#fb-approve").is_disabled()
+    assert phone.locator(".fb-seg.is-picked").count() == 1 and fboard.load(voted.dir)["choices"] == {}
+    _pick(phone, FILT, "dismiss")  # does not wait for the timer
+    _saved(phone)
+    assert set(seen[1]["choices"]) == {KEPT, FILT} == set(fboard.load(voted.dir)["choices"])
+
+
+def test_a_save_that_found_no_connection_is_sent_again(phone, voted):  # noqa: F811
+    seen = _first_save(phone, lambda route: route.abort())
+    _show_all(phone, 3)
+    _pick(phone, KEPT, "dismiss")
+    phone.wait_for_function(f"{BAR}.includes('no connection')")
+    assert phone.locator("#fb-approve").is_disabled() and fboard.load(voted.dir)["choices"] == {}
+    _saved(phone)
+    assert seen[0] == seen[1] and set(fboard.load(voted.dir)["choices"]) == {KEPT}
+    assert phone.locator("#fb-approve").is_enabled()
+
+
+def test_a_combination_is_accepted_only_as_the_text_shown(phone, voted):  # noqa: F811
+    kept, retr, new = _three_linked(voted)
+    phone.reload()
+    phone.wait_for_selector(".fb-controls")
+    _show_all(phone, 2)
+    # Two of the three conflict: accepting would also pick between them.
+    assert phone.locator(".fb-group").count() == 1 and phone.locator(".fb-accept").count() == 0
+
+    accept_while_pending = phone.evaluate("""key => {
+        document.getElementById('card-' + key).querySelector('.fb-seg-apply').click();
+        return document.querySelectorAll('.fb-accept').length;
+    }""", new)
+    assert accept_while_pending == 0
+    _saved(phone)
+    shown = phone.locator(".fb-result .fb-add").inner_text()
+    assert "observaba" in shown and "llorosos" in shown
+    phone.locator(".fb-accept").click()
+    _saved(phone)
+    phone.wait_for_function("!document.querySelector('.fb-result.is-pending')")
+    assert phone.locator(".fb-result .fb-add").inner_text() == shown
+    assert phone.locator(".fb-accept").count() == 0 and phone.locator("#fb-approve").is_enabled()
+    states = {k: c["state"] for k, c in fboard.load(voted.dir)["choices"].items()}
+    assert states == {kept: "abstain", retr: "apply", new: "apply"}
+
+
+def test_the_moved_note_goes_when_the_other_card_leaves_apply(phone, voted):  # noqa: F811
+    kept, retr = _linked(voted, "lo miraba desde la ventana con los ojos", "lo miraba desde la ventana con sus ojos")
+    phone.reload()
+    phone.wait_for_selector(".fb-controls")
+    _show_all(phone, 2)
+    note = "On abstain because"
+    _pick(phone, retr, "apply")
+    phone.wait_for_function("note => document.getElementById('fb-list').textContent.includes(note)", arg=note)
+    _saved(phone)
+    _pick(phone, retr, "dismiss")
+    _saved(phone)
+    assert note not in phone.locator("#fb-list").inner_text()
+    assert fboard.load(voted.dir)["choices"][kept]["state"] == "abstain"  # and it stays where it was put

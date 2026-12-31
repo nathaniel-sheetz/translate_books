@@ -641,7 +641,6 @@ STRINGS = {
             "wording_judge": "Judge's wording",
             "wording_harness": "Vote's wording",
             "no_wording": "No wording applies as written; apply needs a hand edit.",
-            "overlaps": "Changes the same words as {count} other card(s); applying this moves them to abstain.",
             "moved": "Moved to abstain: {count}",
             "moot": "Its chapter is picked for re-translation ({id}).",
             "not_landing": "This edit would not land on the current text.",
@@ -675,6 +674,7 @@ STRINGS = {
             "group_accept_hint": "These edits would be made as one. Check the text above and accept it; "
                                  "the board cannot be approved until you do.",
             "save_retry": "Not saved yet: no connection. Trying again…",
+            "save_server_error": "Not saved yet: server error. Trying again…",
             "at_least": "at least",
             "below": "below",
             "any": "any",
@@ -1825,7 +1825,6 @@ STRINGS = {
             "wording_judge": "Redacción del juez",
             "wording_harness": "Redacción del voto",
             "no_wording": "Ninguna redacción se aplica tal cual; aplicar requiere editar a mano.",
-            "overlaps": "Cambia las mismas palabras que {count} tarjeta(s); aplicar esta las pasa a abstenerse.",
             "moved": "Pasadas a abstenerse: {count}",
             "moot": "Su capítulo está elegido para retraducir ({id}).",
             "not_landing": "Este cambio no cabría en el texto actual.",
@@ -1859,6 +1858,7 @@ STRINGS = {
             "group_accept_hint": "Estos cambios se harían como uno solo. Revisa el texto de arriba y "
                                  "acéptalo; el tablero no se puede aprobar hasta entonces.",
             "save_retry": "Aún sin guardar: no hay conexión. Reintentando…",
+            "save_server_error": "Aún sin guardar: error del servidor. Reintentando…",
             "at_least": "desde",
             "below": "por debajo de",
             "any": "cualquiera",

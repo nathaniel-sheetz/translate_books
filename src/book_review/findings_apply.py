@@ -18,7 +18,9 @@ evaluation; then per chapter recombine and realign (which re-anchors annotations
 - **Resumable.** An edit already in the text (its new words present, its old
   ones gone) is recorded as applied without being written again, and a chapter
   whose alignment is older than its chunks gets its recombine/realign tail on
-  the next ``yes`` run, approved board or not (the tail changes no text).
+  the next ``yes`` run, approved board or not (the tail changes no text). Not a
+  combined edit, though: after a kill between its save and its ledger rows, its
+  cards come back as edits that would not land, to clear by hand (see TODOS.md).
 - **The reader's ``corrections.jsonl`` queue is never touched.**
 
 Marks on ``_feedback.jsonl``, for findings that have a slot to mark (kept judge
@@ -178,16 +180,24 @@ def apply(project_dir: Path, *, yes: bool = False, no_realign: bool = False) -> 
 
     # Dry pass on copies: a card whose edit would not land is skipped, not forced.
     bad: dict[str, str | None] = {}
+    written: list[tuple[str, dict]] = []
     for chunk_id, items in to_apply.items():
-        bad.update(fboard.land(texts.chunk(chunk_id), items)[2])
+        _updated, landed, refused = fboard.land(texts.chunk(chunk_id), items)
+        written += landed
+        bad.update(refused)
     for key, words in sorted(bad.items()):
         skipped.append({"key": key, "reason": f"it would repeat «{words}» beside another edit" if words
                         else "the edit would not land on the current text"})
 
+    # Combined cards share one record, so each shows the one edit that is written.
+    sharing: dict[int, list[str]] = {}
+    for key, record in written:
+        sharing.setdefault(id(record), []).append(key)
     plan = {
         "apply": [{"key": k, "chunk_id": cards[k]["chunk_id"], "old": r["original_es"],
-                   "new": r["corrected_es"], "picked": k in picked_keys}
-                  for items in to_apply.values() for k, r in items if k not in bad],
+                   "new": r["corrected_es"], "picked": k in picked_keys,
+                   **({"combined_with": [o for o in sharing[id(r)] if o != k]} if len(sharing[id(r)]) > 1 else {})}
+                  for k, r in written],
         "dismiss": len(dismiss),
         "abstain": abstained,
         "already_in_text": recovered,

@@ -321,7 +321,8 @@ the filters and pages are the browser's.
   that would not land, two applies on the same words (the vote can suggest both),
   or a combination not accepted yet.
 - A pick shows at once. One save is out at a time; picks made meanwhile go together
-  in the next, and a save that found no connection is sent again.
+  in the next, and a save that found no connection, or got a server error page, is
+  sent again. A refused save loses its own picks, not the ones made behind it.
 - Approval is of the whole board, filtered out or not.
 
 - A card with no saved choice is on the default (outlined, "suggested"). Any
@@ -337,7 +338,8 @@ the filters and pages are the browser's.
   changes (`hunks`). Apart, the edits are made as one (`combine`, inside `land`).
   Where they meet, only one can be applied: saving it moves the other to abstain
   (`moved_by`). Approval refuses two applies that conflict, and a combination
-  until every edit in it is a saved pick ("Accept this combination" saves them).
+  until every edit in it is a saved pick ("Accept this combination" saves them; it
+  is offered once no two cards in the set conflict).
   Two edits side by side that would together repeat a word
   ("se fue a" + "a casa") are caught by `land`: the second does not land, and the
   page names the word.

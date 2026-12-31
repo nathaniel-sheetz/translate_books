@@ -238,6 +238,45 @@ def _linked(book, retr_old, retr_new):
     return "editorial:k-kept@chapter_01_chunk_000", "editorial:k-retr@chapter_01_chunk_000"
 
 
+def _three_linked(book):
+    """k-kept and a finding of the vote's own change the same word; k-retr combines with either.
+    All three are suggested apply."""
+    text = "lo miraba desde la ventana con los ojos"
+    _vote_all(book, {
+        "editorial:k-kept@chapter_01_chunk_000": {"verdict": "apply", "confidence": 0.95, "wording": "judge", "reason": "r"},
+        "editorial:k-retr@chapter_01_chunk_000": {"verdict": "apply", "confidence": 0.9, "wording": "own", "old": text,
+                                                  "new": text.replace("lo miraba", "la observaba"), "reason": "r"},
+        "editorial:k-filt@chapter_02_chunk_000": {"verdict": "dismiss", "confidence": 0.9, "reason": "r"},
+    }, new_findings=[{"chunk_id": "chapter_01_chunk_000", "old": "ojos tristes", "new": "ojos llorosos",
+                      "message": "m", "category": "fidelity", "confidence": 0.9}])
+    new = next(c["key"] for c in fvote.load_votes(book.dir)["cards"] if c["source"] == "harness")
+    return "editorial:k-kept@chapter_01_chunk_000", "editorial:k-retr@chapter_01_chunk_000", new
+
+
+def test_of_three_linked_cards_the_conflicting_one_is_left_out_and_the_rest_combine(book):
+    kept, retr, new = _three_linked(book)
+    state = fboard.build(book.dir)
+    group = state["groups"][0]
+    assert set(group["keys"]) == {kept, retr, new} and [set(p) for p in group["conflicts"]] == [{kept, new}]
+    assert group["after"].endswith("La niña la observaba desde la ventana con tristeza.")
+    assert _card(state, retr)["blocks"] == "combine"
+    assert _card(state, kept)["blocks"] == _card(state, new)["blocks"] == "conflict"
+    assert [_card(state, k)["lands"] for k in (kept, retr, new)] == [True, True, False]
+
+
+def test_the_dry_run_shows_the_combined_edit(book):
+    kept, retr = _linked(book, "lo miraba desde la ventana con los ojos", "la observaba desde la ventana con los ojos")
+    rows = {row["key"]: row for row in apply_findings(book.dir)["apply"]}
+    assert rows[kept]["combined_with"] == [retr] and rows[retr]["combined_with"] == [kept]
+    for row in rows.values():
+        assert row["old"] == "lo miraba desde la ventana con los ojos tristes"
+        assert row["new"] == "la observaba desde la ventana con tristeza"
+
+    fboard.save(book.dir, {retr: {"state": "dismiss"}})
+    alone, = apply_findings(book.dir)["apply"]
+    assert alone["new"] == "con tristeza" and "combined_with" not in alone
+
+
 def test_an_apply_moves_a_card_that_changes_the_same_words_to_abstain(book):
     kept, retr = _linked(book, "lo miraba desde la ventana con los ojos", "lo miraba desde la ventana con sus ojos")
     state = fboard.build(book.dir)
