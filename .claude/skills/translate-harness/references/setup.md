@@ -4,6 +4,9 @@ Load this when starting a book or refining the split. Persist once-per-book deci
 
 ## Step 0 — Set up the project
 
+**The user named a book but gave no URL or file?** Look in the OCR library first: see
+"From the OCR library" below.
+
 Get the source text into `projects/<slug>/source.txt` (or pass a Gutenberg `--url`), then run
 ingest + split (NOT chunk — chunking is deferred to `references/chunk.md` so it can use the glossary-informed
 difficulty score). `setup` also persists `target-lang` / `locale` / `model` / `title` /
@@ -28,11 +31,48 @@ python scripts/harness.py setup \
   --target-lang Spanish --locale mx \
   --title "<Title>" --author "<Author>"
 # add --url <gutenberg-url> if there is no local source.txt yet,
-#   or --epub <path/to/Book.epub> for a publisher EPUB (title/author default to its metadata).
+#   or --epub <path/to/Book.epub> for a publisher EPUB (title/author default to its metadata),
+#   or --ocr <folder> for a book from the OCR library (below; title/author default to its record).
 # add --project <slug> only to re-run on / target a specific existing project folder.
 # --always-dialogue / --always-images pin the prompt-prefix opt-ins (see below);
 #   omit them unless the user asks — they default to auto, which is usually right.
 ```
+
+**From the OCR library (`--ocr`).** The sister project `ocr_texts` holds several hundred books
+as corrected text, so a few words of the title are enough to start one:
+
+```bash
+python scripts/harness.py ocr-find "burgess seashore"     # read-only; JSON on stdout
+python scripts/harness.py setup --ocr <folder> --author "<Author>" --group <id>
+```
+
+1. **Pick the folder from `matches`.** One match: say which book it is and go on. Several:
+   show title, author, words and `built` for each and ask; the same title can be there twice,
+   from different sources. None: ask for a URL or a file. If `projects` is not empty, the
+   book may already have a translation project: ask before starting another.
+2. **Relay `warnings`** (words waiting for review, items flagged for a person, corrections
+   newer than the text). They are advice, but a text that needs a rebuild is better rebuilt
+   first. `readiness` says what is behind them, and `readiness.proofed` is how the text scored
+   on hand-proofed pages (null: nobody proofed any). Don't search the folder for other files:
+   `source.reviewed.txt` in it is an **older** text, not the corrected one.
+3. **Run `setup --ocr <folder>`.** Leave out `--title` (the record has it) unless the user wants
+   another. Most records have no author, so pass `--author` (or set it later with
+   `config-set --key author`). If the split fails, the import is still done: follow the error
+   and run `split` on the project it names, not `setup --ocr` again. It copies `source.txt`,
+   `headings.json`, the pictures and any content review, and never writes to `ocr_texts`.
+4. **Read the section list**, not only `warnings`. "the split did not use them" usually means the
+   printed table of contents caught the headings: remove the contents list from the
+   **project's** `source.txt` and `split` again. Footnotes are not imported on this path; a
+   warning counts the paragraphs that look like notes.
+5. **If `reviews` is not empty, show the user the review's Cut/rewrite items and ask** which to
+   make. Make the approved ones in the project's `source.txt` now, before drafting, then
+   `split`. With `matches_source: false` the review read an earlier build, so find each passage
+   by its quote; its line numbers are off.
+
+A re-run with `--ocr` refuses once the project's text differs from the library's, so it can't
+undo those cuts. To split again, use `split`, or `setup --project <slug>` without `--ocr`. The
+library is the `ocr_texts` folder beside this repo, unless `ocr_library` in `app_config.json`
+names another place.
 
 **Book groups.** `setup` returns `groups` (`available`, `joined`). When groups exist and the book
 joined none, ask the user whether it belongs to one — a **series** shares characters (its siblings
@@ -181,11 +221,17 @@ Re-ingest from the source URL to rebuild it — that path is the only supported 
 
 **Read `dropped` — it now reports every section that was detected but not written**, not just
 boilerplate. `reason` is one of `boilerplate` (Contents, Title Page, …), `too_short` (below
-`--min-chapter-size`, with the `chars` it had), `empty`, or `unparsable_number`. A `too_short` row
+`--min-chapter-size`, with the `chars` it had), `empty`, `unparsable_number`, or
+`before_first_heading` (text above the first section, which no heading claims). A `too_short` row
 for a title-page fragment is **informational, not an error** — it is how a vanished dedication or a
 swallowed title fragment becomes visible instead of silently disappearing. `ledger` is the
 at-a-glance version; a gap between `chapter_level_headings` and `sections` is a prompt to read
 `dropped`, not a failure (a numeral heading merged into the title after it consumes two).
+
+**"N words before the first section are in no section" means: read the top of `source.txt`.** A
+title page or contents list can stay out. A dedication or epigraph would be lost: put a heading
+line above it in the project's `source.txt` (`DEDICATION`; for any other heading, name it with
+`--front-matter-title`), then `split` again. `headings.json` needs no change.
 
 **`unlocated` headings mean `source.txt` and `headings.json` disagree** — almost always because
 `source.txt` was edited after ingest. Those headings are skipped and a warning fires. Re-ingest

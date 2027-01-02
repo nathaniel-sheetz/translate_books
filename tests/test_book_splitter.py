@@ -467,7 +467,7 @@ class TestFrontBackMatterDetection:
         assert [s.kind for s in sections] == ["chapter", "chapter"]
         assert [s.number for s in sections] == [1, 2]
         # Every boilerplate heading is accounted for, in document order.
-        assert dropped == [
+        assert [d for d in dropped if d["reason"] != "before_first_heading"] == [
             {"label": "Contents", "reason": "boilerplate"},
             {"label": "List Of Illustrations", "reason": "boilerplate"},
             {"label": "Copyright", "reason": "boilerplate"},
@@ -721,6 +721,23 @@ class TestLocateHeadings:
         anchors, unlocated = locate_headings(text, outline)
         assert unlocated == []
         assert anchors[0]["text"] == "A Title"
+
+    def test_a_heading_printed_on_two_lines_is_one_heading(self):
+        text, outline = _outline_book(
+            [(1, "PURRING WHEN YOU'RE\nPLEASED")] + [(1, t) for _, t in _titles(4)])
+        anchors, unlocated = locate_headings(text, outline)
+        assert unlocated == []
+        assert anchors[0]["text"] == "PURRING WHEN YOU'RE PLEASED"
+        assert text[anchors[0]["start"]:anchors[0]["end"]] == outline[0]["text"]
+        sections = split_book_into_chapters(text, pattern_type="auto", heading_outline=outline)
+        assert [s.chapter_title for s in sections][:2] == [
+            "PURRING WHEN YOU'RE PLEASED", "Story Number 1"]
+        assert "PLEASED" not in sections[0].content
+
+    def test_two_line_heading_does_not_match_a_longer_last_line(self):
+        text = "THE KING\nOF SPAIN AND MORE\n\nprose\n\nTHE KING\nOF SPAIN\n\nprose"
+        anchors, _ = locate_headings(text, [{"level": 1, "text": "THE KING\nOF SPAIN"}])
+        assert anchors[0]["start"] == text.rindex("THE KING")
 
 
 class TestSelectHeadingLevel:
@@ -1013,6 +1030,31 @@ class TestHeadingOutlineSplit:
                                       outline_report=report)
         assert any("not found in source.txt" in w for w in warns)
 
+    def test_a_contents_list_that_catches_the_headings_earns_a_warning(self):
+        # Parables from Nature: the outline matched the contents list, no level
+        # fit, and the all-caps fallback split on epigraph credits in silence.
+        titles = [f"PARABLE NUMBER {w}" for w in ("ONE", "TWO", "THREE", "FOUR", "FIVE", "SIX")]
+        body, outline = _outline_book([(1, t) for t in titles])
+        text = "CONTENTS\n\n" + "\n\n".join(titles) + "\n\n" + body
+        report: dict = {}
+        sections = split_book_into_chapters(
+            text, pattern_type="auto", heading_outline=outline,
+            collect_outline_report=report)
+        assert report["selected"] is None and report["unlocated"] == []
+        warns = split_sanity_warnings(sections, text, pattern_used="allcaps_heading",
+                                      outline_report=report)
+        assert any("the split did not use them" in w for w in warns)
+
+    def test_no_rejected_outline_warning_without_a_real_outline(self):
+        text, outline = _outline_book([(1, "A"), (1, "B"), (1, "C")])
+        report: dict = {}
+        sections = split_book_into_chapters(
+            text, pattern_type="custom", custom_regex=r"^([ABC])$",
+            heading_outline=outline, collect_outline_report=report)
+        warns = split_sanity_warnings(sections, text, pattern_used="custom",
+                                      outline_report=report)
+        assert not any("did not use them" in w for w in warns)
+
 
 class TestLoadHeadingOutline:
     def test_absent_sidecar_returns_none(self, tmp_path):
@@ -1178,6 +1220,56 @@ class TestDroppedSectionsAreReported:
             collect_dropped=dropped)
         assert len(sections) == 6
         assert dropped == []
+
+
+class TestTextBeforeTheFirstHeading:
+    """The Burgess Flower Book opens on a dedication with no heading over it."""
+
+    _DEDICATION = ("TO THE AWAKENING IN CHILDREN OF LOVE FOR OUR WILD FLOWERS "
+                   "THIS BOOK IS DEDICATED")
+
+    @staticmethod
+    def _split(lead):
+        body, outline = _outline_book([(1, "PREFACE")] + [(1, t) for _, t in _titles(6)])
+        text = f"{lead}\n\n{body}" if lead else body
+        dropped: list = []
+        sections = split_book_into_chapters(
+            text, pattern_type="auto", heading_outline=outline, collect_dropped=dropped)
+        warns = split_sanity_warnings(
+            sections, text, pattern_used="headings", dropped=dropped)
+        return sections, dropped, [w for w in warns if "before the first section" in w]
+
+    def test_an_unheaded_dedication_is_recorded_and_warned_about(self):
+        sections, dropped, warns = self._split(self._DEDICATION)
+        assert not any("DEDICATED" in s.content for s in sections)
+        assert [d["reason"] for d in dropped] == ["before_first_heading"]
+        assert dropped[0]["chars"] == len(self._DEDICATION)
+        assert dropped[0]["label"].startswith("TO THE AWAKENING")
+        assert len(warns) == 1 and "TO THE AWAKENING" in warns[0]
+
+    def test_a_heading_over_it_makes_it_a_section(self):
+        # The remedy the warning names, with headings.json left as it was.
+        sections, dropped, warns = self._split("DEDICATION\n\n" + self._DEDICATION)
+        assert self._DEDICATION in sections[0].content
+        assert sections[0].kind == "front_matter"
+        assert dropped == [] and warns == []
+
+    def test_a_bare_title_is_recorded_without_a_warning(self):
+        _, dropped, warns = self._split("[IMAGE:images/cover.jpg]\n\n---\n\nMEN OF IRON\n\nby Howard Pyle")
+        assert [(d["label"], d["words"]) for d in dropped] == [
+            ("MEN OF IRON by Howard Pyle", 6)]
+        assert warns == []
+
+    def test_nothing_is_recorded_when_the_book_opens_on_a_heading(self):
+        _, dropped, warns = self._split("")
+        assert dropped == [] and warns == []
+
+    def test_regex_split_records_it_too(self):
+        text = self._DEDICATION + "".join(
+            f"\n\nCHAPTER {n}\n\n{_STORY}" for n in ("I", "II", "III"))
+        dropped: list = []
+        split_book_into_chapters(text, pattern_type="roman", collect_dropped=dropped)
+        assert [d["reason"] for d in dropped] == ["before_first_heading"]
 
 
 class TestCustomRegexCaseSensitivity:

@@ -5750,7 +5750,7 @@ def _run_project_split(project_dir, data: dict, *, write_files: bool = False) ->
         "warnings": split_sanity_warnings(
             chapters, text, pattern_used=pattern_used, detected=detected,
             outline_report=outline_report or None, heading_level=heading_level,
-            outline_errors=outline_errors),
+            outline_errors=outline_errors, dropped=dropped),
         "pattern_used": pattern_used,
     }
     if write_files:

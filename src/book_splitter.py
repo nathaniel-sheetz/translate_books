@@ -654,7 +654,8 @@ def locate_headings(
             unlocated.append(text)
             continue
         start, end = found
-        anchors.append({"level": h.get("level", 0), "text": text,
+        # A title printed over two lines is one title from here on.
+        anchors.append({"level": h.get("level", 0), "text": " ".join(text.split("\n")),
                         "start": start, "end": end})
         cursor = end
     return anchors, unlocated
@@ -663,11 +664,14 @@ def locate_headings(
 def _find_standalone_line(
     text: str, target: str, from_pos: int
 ) -> Optional[Tuple[int, int]]:
-    """Locate ``target`` as a whole line at or after ``from_pos``."""
+    """Locate ``target`` as a whole line at or after ``from_pos``.
+
+    A heading printed over several lines is matched as the whole of those lines.
+    """
     pos = text.find(target, from_pos)
     while pos != -1:
         line_start = text.rfind("\n", 0, pos) + 1
-        line_end = text.find("\n", pos)
+        line_end = text.find("\n", pos + len(target))
         if line_end == -1:
             line_end = len(text)
         if text[line_start:line_end].strip() == target:
@@ -902,7 +906,8 @@ def split_ledger(
     "not written AND not in ``dropped``" was a blind spot nothing could surface.
     The real fix is that ``dropped`` now carries a reason for every section it
     filters (``too_short``, ``empty``, ``unparsable_number``, not just
-    ``boilerplate``); this is the at-a-glance view over it.
+    ``boilerplate``) and for text above the first section
+    (``before_first_heading``); this is the at-a-glance view over it.
 
     ``chapter_level_headings`` counts raw headings at the chosen level, so it
     can exceed ``sections`` legitimately: a numeral heading merged into the
@@ -923,8 +928,33 @@ def split_ledger(
         "chapter_level": selected,
         "chapter_level_headings": at_level,
         "sections": len(sections),
-        "dropped": len(dropped),
+        # Headings only: the text above the first one is not a heading to account for.
+        "dropped": sum(d.get("reason") != "before_first_heading" for d in dropped),
         "unlocated": len(unlocated),
+    }
+
+
+# Up to this many words before the first section is a bare title and author.
+_LEAD_TITLE_WORDS = 10
+_LEAD_MARKUP_RE = re.compile(r"\[IMAGE:[^\]]*\]|^[ \t]*(?:-{3,}|\*[ *]+)[ \t]*$", re.MULTILINE)
+
+
+def _lead_record(lead: str) -> Optional[dict]:
+    """The ``dropped`` row for text above the first section, or None if there is none.
+
+    No heading claims that text, so no section holds it: a title page usually,
+    but sometimes a dedication or an epigraph.
+    """
+    lead = lead.strip()
+    if not lead:
+        return None
+    words = _LEAD_MARKUP_RE.sub(" ", lead).split()
+    label = " ".join(words) or " ".join(lead.split())
+    return {
+        "label": label if len(label) <= 80 else label[:77] + "...",
+        "reason": "before_first_heading",
+        "chars": len(lead),
+        "words": len(words),
     }
 
 
@@ -937,6 +967,7 @@ def split_sanity_warnings(
     outline_report: Optional[dict] = None,
     heading_level=None,
     outline_errors: Optional[List[str]] = None,
+    dropped: Optional[List[dict]] = None,
 ) -> List[str]:
     """Cheap post-split guardrail: flag results that look mis-split.
 
@@ -953,6 +984,15 @@ def split_sanity_warnings(
     # at all: the loader returned None, the split quietly regexed, and
     # `heading_outline` came back null. Say so instead.
     warnings.extend(outline_errors or [])
+
+    for d in dropped or []:
+        if d.get("reason") == "before_first_heading" and d["words"] > _LEAD_TITLE_WORDS:
+            warnings.append(
+                f"{d['words']} words before the first section are in no section and will "
+                f"not be translated: {d['label']!r}. Read the top of source.txt. A title "
+                f"page or contents list can go; a dedication or epigraph needs a heading "
+                f"line of its own above it (DEDICATION), then split again."
+            )
 
     if heading_level is not None and not outline_report:
         warnings.append(
@@ -979,6 +1019,20 @@ def split_sanity_warnings(
                 f"Largest section is {stats['skew']}x the median — a heading may "
                 f"have been missed, or the book's sections are just uneven. "
                 f"Check the longest section, or try another --heading-level."
+            )
+        # A book with a real outline that no level of it fits splits on a regex
+        # instead, which can look plausible and be wrong throughout (a printed
+        # contents list catches the headings; epigraph credits become chapters).
+        densest = max((s["n"] for s in (outline_report.get("levels") or {}).values()),
+                      default=0)
+        if not selected and pattern_used != "headings" and densest >= _HEADING_MIN_SECTIONS:
+            warnings.append(
+                f"headings.json lists the book's headings, but the split did not use "
+                f"them ({outline_report.get('reason')}); it used the '{pattern_used}' "
+                f"pattern instead. Read the section list before going on. Many tiny "
+                f"sections in heading_outline.levels mean the headings matched "
+                f"somewhere else first, usually a printed table of contents: remove "
+                f"that from source.txt and split again, or pass --heading-level."
             )
 
     if pattern_used == "roman" and detected is None and size > 20_000:
@@ -1160,9 +1214,10 @@ def split_book_into_chapters(
             of each section that was detected but not written ({"label":
             <heading>, "reason": ...}) for transparency. Reasons are
             "boilerplate" (navigation stripped by drop_matter_patterns),
-            "too_short" (below min_chapter_size), "empty", and
+            "too_short" (below min_chapter_size), "empty",
             "unparsable_number" (a roman/numeric pattern matched a heading whose
-            numeral won't parse). Left untouched when None.
+            numeral won't parse), and "before_first_heading" (text above the
+            first section, which no heading claims). Left untouched when None.
         heading_outline: The document's own ``[{level, text}, ...]`` heading
             outline, as written to headings.json by the HTML importer (see
             load_heading_outline). Enables pattern_type "headings", and lets
@@ -1531,6 +1586,14 @@ def split_book_into_chapters(
             label=label,
             number=number,
         ))
+
+    # Text above the first section belongs to no heading, so nothing below sees it.
+    if collect_dropped is not None:
+        starts = [first_chapter_start]
+        starts += [s["start_pos"] for s in front_sections[:1] + back_sections[:1]]
+        lead = _lead_record(book_text[:min(starts)])
+        if lead:
+            collect_dropped.append(lead)
 
     # Front matter
     for fs in front_sections:

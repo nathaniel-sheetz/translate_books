@@ -141,6 +141,7 @@ Every stage is also a script in `scripts/`, which is what both surfaces call und
 ```bash
 python scripts/ingest_gutenberg.py <url> --output projects/my-book/
 python scripts/ingest_epub.py Book.epub --output projects/my-book/
+python scripts/harness.py ocr-find "part of a title"   # look a book up in a sibling ocr_texts checkout
 python scripts/harness.py status --project my-book
 python scripts/run_judges.py status --project my-book
 ```

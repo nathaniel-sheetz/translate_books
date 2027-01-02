@@ -46,7 +46,7 @@ _CMD_RE = re.compile(r"(harness|book_review)\.py[\"']?\s+([a-z][\w-]*)")
 _PROJECT_RE = re.compile(r"--project[= ]+[\"']?([^\s\"']+)")
 
 # Commands that leave a fresh project where it was: before the drafting beats.
-_SETUP_COMMANDS = {"setup", "split", "split-preview", "group", "precedent", "status",
+_SETUP_COMMANDS = {"setup", "ocr-find", "split", "split-preview", "group", "precedent", "status",
                    "config-set", "config-get", "log-event"}
 
 # Commands that end a translate wave: the book review has not started yet.

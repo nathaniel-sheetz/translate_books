@@ -134,7 +134,7 @@ def discover_chapters(chunks_dir: Path) -> dict[str, list[Path]]:
 
 
 def stage_ingest(args, project_dir: Path, state: dict) -> dict:
-    """Stage 1: Ingest from a Gutenberg URL or a local EPUB."""
+    """Stage 1: Ingest from a Gutenberg URL, a local EPUB or the OCR library."""
     from bs4 import BeautifulSoup
 
     # Import ingest functions from script
@@ -144,6 +144,9 @@ def stage_ingest(args, project_dir: Path, state: dict) -> dict:
     epub = getattr(args, "epub", "")
     if isinstance(epub, (str, Path)) and str(epub):
         return _stage_ingest_epub(args, project_dir, state, Path(epub))
+    ocr = getattr(args, "ocr", "")
+    if isinstance(ocr, str) and ocr:
+        return _stage_ingest_ocr(ocr, project_dir, state)
 
     from ingest_gutenberg import (
         Converter,
@@ -225,6 +228,7 @@ def stage_ingest(args, project_dir: Path, state: dict) -> dict:
     state["source_format"] = "gutenberg"
     state.pop("source_file", None)
     state.pop("epub_dropped_docs", None)
+    state.pop("ocr_source", None)
     # Heading-derived hints the agent can relay (parity with the web GUI's
     # Gutenberg report): a per-chapter report and an auto-suggested split
     # pattern, both computed from the HTML headings the Converter tracked.
@@ -258,11 +262,30 @@ def _stage_ingest_epub(args, project_dir: Path, state: dict, epub_path: Path) ->
     state["footnote_mode"] = fn_mode
     # No "url": fetch_missing_images treats it as a Gutenberg base URL.
     state.pop("url", None)
+    state.pop("ocr_source", None)
     state["source_format"] = "epub"
     state["source_file"] = str(epub_path)
     state["epub_dropped_docs"] = [{"doc": d["doc"], "reason": d["reason"]} for d in dropped]
     state["chapter_report"] = build_chapter_report(result.chapters, word_count)
     state["suggested_pattern"] = suggest_split_pattern(result.chapters)
+    return state
+
+
+def _stage_ingest_ocr(folder: str, project_dir: Path, state: dict) -> dict:
+    """Copy a book's corrected text and sidecars from the OCR library (src/ocr_library.py)."""
+    from src import ocr_library
+
+    result = ocr_library.import_book(ocr_library.resolve(folder), project_dir)
+    print(f"  Imported from ocr_texts/{folder}: {result['words']:,} words, "
+          f"{result['images']} images")
+    state["stage_completed"] = "ingest"
+    state["source_words"] = result["words"]
+    state["source_format"] = "ocr"
+    state["ocr_source"] = result["source"]
+    # Facts of an earlier ingest from somewhere else.
+    for key in ("url", "source_file", "epub_dropped_docs", "footnote_count", "footnote_mode",
+                "chapter_report", "suggested_pattern"):
+        state.pop(key, None)
     return state
 
 

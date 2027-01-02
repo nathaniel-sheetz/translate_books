@@ -273,6 +273,7 @@ def setup(
     epub: str = "",
     epub_keep_docs: list[str] | None = None,
     epub_drop_docs: list[str] | None = None,
+    ocr: str = "",
     chapter_pattern: str = "auto",
     custom_regex: str | None = None,
     target_language: str | None = None,
@@ -313,10 +314,12 @@ def setup(
     ``epub`` ingests a local EPUB instead of a Gutenberg ``url``; the book's own
     title/author metadata fill in ``title``/``author`` when those are omitted
     and the project config has none yet (a re-run never overwrites a title
-    set by hand).
+    set by hand). ``ocr`` names a book folder of the OCR library
+    (:mod:`src.ocr_library`) and fills them the same way; ``ocr_find`` looks
+    the folder up.
     """
-    if url and epub:
-        raise ValueError("--url and --epub are mutually exclusive")
+    if sum(map(bool, (url, epub, ocr))) > 1:
+        raise ValueError("--url, --epub and --ocr are mutually exclusive")
     from src.house import groups as house_groups
 
     unknown_groups = [g for g in groups or [] if g not in house_groups.load_groups()]
@@ -337,6 +340,13 @@ def setup(
             md = EpubPackage(epub_file).metadata
             md_title = md.get("title") or None
             md_author = md.get("creator") or None
+    ocr_info: dict = {}
+    if ocr:
+        from src import ocr_library
+
+        ocr_folder = ocr_library.resolve(ocr)
+        ocr_info = ocr_library.describe(ocr_folder, projects=[])
+        md_title, md_author = ocr_info["title"], ocr_info["author"]
 
     # Name the project folder. An explicit --project is honored verbatim (and may
     # reuse an existing dir — the re-run-on-the-same-project path). Otherwise the
@@ -350,6 +360,8 @@ def setup(
         raise ValueError(
             "provide --title (the folder is named from it) or --project <slug>"
         )
+    if ocr:  # before anything in the project is touched
+        ocr_library.check_import(ocr_folder, project_dir)
     project_dir.mkdir(parents=True, exist_ok=True)
 
     # A brand-new book takes its language from the operator's harness defaults
@@ -422,6 +434,7 @@ def setup(
         epub=epub or "",
         epub_keep_docs=epub_keep_docs or [],
         epub_drop_docs=epub_drop_docs or [],
+        ocr=ocr or "",
         chapter_pattern=chapter_pattern,
         custom_regex=custom_regex,
         min_chapter_size=min_chapter_size if min_chapter_size is not None else 100,
@@ -436,15 +449,29 @@ def setup(
         # detection). Without this field stage_ingest defaulted to 'drop' (friction #2).
         footnotes=footnotes,
     )
+    ocr_warnings = list(ocr_info.get("warnings", []))
+    if ocr and not cfg.get("author"):
+        ocr_warnings.append(
+            "the OCR library names no author for this book. Set it with config-set --project "
+            f"{project_dir.name} --key author --value \"<Author>\".")
+    split_error = None
     with _quiet_stdout():
         pstate = load_pipeline_state(project_dir)
         pstate = stage_ingest(args, project_dir, pstate)
         save_pipeline_state(project_dir, pstate)
-        pstate = stage_split(args, project_dir, pstate)
+        try:
+            pstate = stage_split(args, project_dir, pstate)
+        except ValueError as exc:
+            if not ocr:
+                raise
+            split_error = exc
         save_pipeline_state(project_dir, pstate)
 
     for gid in groups or []:
         house_groups.join_group(project_dir.name, gid)
+    if split_error is not None:
+        raise ValueError(_ocr_split_failure(
+            project_dir, split_error, ocr_warnings)) from split_error
 
     chapters = sorted((project_dir / "chapters").glob("chapter_*.txt"))
     # Heading-derived hints. On the URL path ingest fills suggested_pattern /
@@ -462,6 +489,9 @@ def setup(
         heading_level=heading_level,
         case_sensitive_custom=case_sensitive_custom,
     )
+    warnings = list(hints["warnings"])
+    if ocr:
+        warnings += ocr_warnings
     return {
         "project_dir": str(project_dir),
         "config": state.load_config(project_dir),
@@ -478,18 +508,56 @@ def setup(
             hints["heading_outline"], hints["sections"], pstate.get("dropped", [])),
         "footnotes_detected": pstate.get("footnote_count", 0),  # notes found at ingest
         "footnotes_mode": pstate.get("footnote_mode"),  # 'import' | 'drop' | None
-        "source_format": (pstate.get("source_format") or ("gutenberg" if url else None)) if (url or epub) else None,
+        "source_format": (pstate.get("source_format") or ("gutenberg" if url else None)) if (url or epub or ocr) else None,
         # EPUB path: publisher/edition documents left out, with the reason
         # (full record in ingest_report.json). Empty on every other path.
         "epub_dropped_docs": pstate.get("epub_dropped_docs", []) if epub else [],
+        # OCR library path: which book folder, and the content reviews copied in.
+        "ocr_source": pstate.get("ocr_source") if ocr else None,
+        "reviews": ocr_info.get("reviews", []),
         "source_words": pstate.get("source_words"),
         "suggested_pattern": pstate.get("suggested_pattern") or hints["detected"],
         "chapter_report": pstate.get("chapter_report") or _local_chapter_report(hints["sections"]),
-        "warnings": hints["warnings"],  # e.g. "1 chapter for an 87KB source"
+        "warnings": warnings,  # e.g. "1 chapter for an 87KB source"
         "chunks_dir_exists": (project_dir / "chunks").exists(),  # expected False
         "groups": house_groups.describe(project_dir.name),
         "next": "style-guide prepare-questions",
     }
+
+
+def _ocr_split_failure(project_dir: Path, error: ValueError, warnings: list[str]) -> str:
+    """What to do about a book that imported but did not split.
+
+    The import is complete by then, so the next step is ``split`` on the same
+    project: a second ``setup --ocr`` would start another one beside it.
+    """
+    from src import book_splitter
+
+    lines = [str(error),
+             f"The book was imported into {project_dir.name}, but not split. Read its "
+             f"source.txt, then run split --project {project_dir.name} with other options "
+             "(--heading-level, --chapter-pattern). Don't run setup --ocr again: it would "
+             "start a second project."]
+    outline = book_splitter.load_heading_outline(project_dir)
+    if outline:
+        text = _read_source(project_dir)
+        anchors, _ = book_splitter.locate_headings(text, outline)
+        report = book_splitter.select_heading_level(anchors, text)
+        if report["selected"] is None:
+            levels = "; ".join(f"{name}: {s['n']} sections, {s['tiny']} of them tiny"
+                               for name, s in report["levels"].items())
+            lines.append(
+                f"headings.json was not used: {report['reason']}"
+                f"{f' ({levels})' if levels else ''}. Many tiny sections mean the headings "
+                "matched a printed table of contents first: remove it from source.txt.")
+    return "\n".join(lines + [f"- {w}" for w in warnings])
+
+
+def ocr_find(query: str) -> dict:
+    """Books in the OCR library whose folder, title or author holds these words."""
+    from src import ocr_library
+
+    return ocr_library.find(query)
 
 
 # ── chapter-scoped book rules ──────────────────────────────────────────────
@@ -944,7 +1012,7 @@ def _pattern_hints(
     warnings = book_splitter.split_sanity_warnings(
         sections, source_text, pattern_used=pattern_used, detected=detected,
         outline_report=outline_report or None, heading_level=heading_level,
-        outline_errors=outline_errors)
+        outline_errors=outline_errors, dropped=dropped)
     return {
         "detected": detected,
         "pattern_used": pattern_used,
@@ -1032,7 +1100,7 @@ def split_preview(
         "warnings": book_splitter.split_sanity_warnings(
             chapters, book_text, pattern_used=pattern_used, detected=detected,
             outline_report=outline_report or None, heading_level=heading_level,
-            outline_errors=outline_errors),
+            outline_errors=outline_errors, dropped=dropped),
         "files_written": False,
     }
 
@@ -1106,7 +1174,7 @@ def split_apply(
         "warnings": book_splitter.split_sanity_warnings(
             chapters, book_text, pattern_used=pattern_used, detected=detected,
             outline_report=outline_report or None, heading_level=heading_level,
-            outline_errors=outline_errors),
+            outline_errors=outline_errors, dropped=dropped),
         "files_written": True,
         "sections": [
             {
@@ -5206,6 +5274,8 @@ def show_translation(
 # Sentinel: this key accepts free text (whitespace-split into argv by
 # ``state.headless_extra_flags``). Enum keys keep a frozenset of legal values.
 FREE_TEXT = object()
+# Sentinel: words for a person to read, never part of a command line.
+PLAIN_TEXT = object()
 # Sentinel: this key takes a positive whole number, stored as an int.
 POSITIVE_INT = object()
 
@@ -5225,6 +5295,9 @@ _CONFIG_SET_COERCE: dict[str, dict[str, object]] = {
 }
 
 _CONFIG_SET_KEYS = {
+    # The book's author, for a source that did not name one. Running ``setup``
+    # again for it would split again and clear the drafts.
+    "author": PLAIN_TEXT,
     "backend": frozenset({"api", "subagent", "headless"}),
     "footnotes_decision": frozenset({"keep", "drop", "none"}),
     # `auto` un-pins the book back to host detection; a family name pins it, and a
@@ -5376,6 +5449,10 @@ def config_set(project: str, *, key: str, value: str) -> dict:
                 "--effort on the individual fanout command for a single run"
             )
         stored: object = value
+    elif allowed_values is PLAIN_TEXT:
+        stored = " ".join(value.split())
+        if not stored:
+            raise HarnessValidationError(f"{key} must not be empty")
     elif allowed_values is POSITIVE_INT:
         try:
             stored = int(value)
@@ -6178,13 +6255,15 @@ OUTPUT_SCHEMAS: dict[str, dict[str, str]] = {
         "chapters": "list of written chapter file stems (e.g. 'chapter_01')",
         "chapter_count": "number of sections written to chapters/",
         "pattern_used": "the chapter pattern the split actually ran on (an 'auto' request is resolved to a concrete pattern here); 'headings' means it anchored on the book's own HTML heading outline",
-        "dropped": "list of {label, reason} for every section detected but not written. reason is 'boilerplate' (Contents, Title Page, ...), 'too_short' (below min_chapter_size, with chars), 'empty', or 'unparsable_number'. A 'too_short' row is informational, not an error",
+        "dropped": "list of {label, reason} for every section detected but not written. reason is 'boilerplate' (Contents, Title Page, ...), 'too_short' (below min_chapter_size, with chars), 'empty', 'unparsable_number', or 'before_first_heading' (text above the first section, with chars and words). A 'too_short' row is informational, not an error",
         "heading_outline": "{selected, reason, levels, unlocated, applied} when the project has a headings.json sidecar, else null. applied says whether the split actually anchored on the outline. levels maps h1..h6 to {n, median_chars, tiny, skew} — the table to read when the split picked the wrong level, then re-run with --heading-level",
         "ledger": "{outline_headings, chapter_level, chapter_level_headings, sections, dropped, unlocated} — at-a-glance accounting of what became of each heading. A gap between chapter_level_headings and sections is a prompt to read `dropped`, not an error (merged numeral+title headings consume two)",
         "footnotes_detected": "count of Gutenberg footnotes found at ingest (0 if none, or on the local source.txt path which skips detection)",
         "footnotes_mode": "how footnotes were handled: 'import' (default; kept as [FOOTNOTE:N] tokens + footnotes.json) or 'drop'; null when none detected. On 'import' with footnotes_detected>0, prompt keep/drop and run `footnotes drop` to discard",
-        "source_format": "'epub' (--epub), 'gutenberg' (--url), or null when an existing source.txt was used",
+        "source_format": "'epub' (--epub), 'gutenberg' (--url), 'ocr' (--ocr), or null when an existing source.txt was used",
         "epub_dropped_docs": "--epub only: list of {doc, reason} for publisher/edition documents left out (cover, title page, copyright, TOC, ...). Relay it; re-run setup with --keep-doc DOC to restore a wrongly dropped page (--drop-doc for the reverse). Full record in ingest_report.json. Empty on other paths",
+        "ocr_source": "--ocr only: {folder, archive_id, source_sha256, built} of the library text that was copied; null on other paths",
+        "reviews": "--ocr only: list of {file, matches_source} for the content reviews copied into the project. Show the user their Cut/rewrite items before drafting. matches_source false means the review read an earlier build, so find its passages by their quotes, not their line numbers; null means it records no hash",
         "source_words": "word count of the ingested source (null on the no-URL path)",
         "suggested_pattern": "best-fit chapter pattern detected from the text (or the HTML on the URL path); compare to pattern_used to catch a wrong pick",
         "chapter_report": "per-chapter {number, heading, words, chunks} report; now populated on the local source.txt path too",
@@ -6192,6 +6271,12 @@ OUTPUT_SCHEMAS: dict[str, dict[str, str]] = {
         "chunks_dir_exists": "whether chunks/ exists yet (expected False right after setup)",
         "groups": "{path, available: [{id, kind, about, members}], joined: [ids]}. When available is non-empty and joined is empty, ask whether the book joins one (a series shares characters; a domain shares vocabulary), then `group join`",
         "next": "the next command to run",
+    },
+    "ocr-find": {
+        "query": "the words searched for",
+        "library": "the ocr_texts folder searched",
+        "total": "how many books match (matches lists at most 20)",
+        "matches": "list of {folder, title, author, archive_id, has_text, projects, words, built, has_headings, images, reviews, readiness, warnings}. Pass `folder` to `setup --ocr`. projects: translation projects this book may already have. The keys from words on are present only when has_text. readiness holds the OCR project's own records (null = no record); warnings is what to tell the user",
     },
     "split-preview": {
         "project_dir": "absolute path to the project directory",
@@ -6202,7 +6287,7 @@ OUTPUT_SCHEMAS: dict[str, dict[str, str]] = {
         "heading_outline": "{selected, reason, levels, unlocated, applied} when the project has a headings.json sidecar, else null. applied says whether the split actually anchored on the outline (false when a regex pattern was forced). levels maps h1..h6 to {n, median_chars, tiny, skew}; re-run with --heading-level to pick a different one",
         "ledger": "{outline_headings, chapter_level, chapter_level_headings, sections, dropped, unlocated} — at-a-glance accounting of what became of each heading",
         "sections": "list of {name, kind, label, number, words, preview}",
-        "dropped": "list of {label, reason} for every section detected but not written: 'boilerplate', 'too_short' (with chars), 'empty', or 'unparsable_number'",
+        "dropped": "list of {label, reason} for every section detected but not written: 'boilerplate', 'too_short' (with chars), 'empty', 'unparsable_number', or 'before_first_heading' (text above the first section, with chars and words)",
         "warnings": "advisory strings when the split looks wrong; empty when clean",
         "files_written": "always False for the dry-run preview",
     },
@@ -6215,7 +6300,7 @@ OUTPUT_SCHEMAS: dict[str, dict[str, str]] = {
         "heading_outline": "{selected, reason, levels, unlocated, applied} when the project has a headings.json sidecar, else null. applied says whether the split actually anchored on the outline (false when a regex pattern was forced). levels maps h1..h6 to {n, median_chars, tiny, skew}; re-run with --heading-level to pick a different one",
         "ledger": "{outline_headings, chapter_level, chapter_level_headings, sections, dropped, unlocated} — at-a-glance accounting of what became of each heading",
         "chapters": "list of written chapter file stems",
-        "dropped": "list of {label, reason} for every section detected but not written: 'boilerplate', 'too_short' (with chars), 'empty', or 'unparsable_number'",
+        "dropped": "list of {label, reason} for every section detected but not written: 'boilerplate', 'too_short' (with chars), 'empty', 'unparsable_number', or 'before_first_heading' (text above the first section, with chars and words)",
         "warnings": "advisory strings when the split looks wrong; empty when clean",
         "files_written": "always True for the apply",
         "sections": "list of {name, kind, label, number, words}",

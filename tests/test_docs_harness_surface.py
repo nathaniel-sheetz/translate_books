@@ -71,7 +71,7 @@ def test_every_verb_named_in_a_doc_table_is_a_real_harness_verb():
 @pytest.mark.parametrize(
     "verb",
     [
-        "setup", "split", "split-preview", "style-guide", "glossary", "address-map",
+        "setup", "ocr-find", "split", "split-preview", "style-guide", "glossary", "address-map",
         "difficulty", "chunk", "cost", "translate", "translate-prepare",
         "translate-commit", "translate-fanout", "retranslate", "combine", "align",
         "epub", "footnotes", "captions", "status", "show-translation", "runs",

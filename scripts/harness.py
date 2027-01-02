@@ -142,6 +142,10 @@ def _build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--drop-doc", dest="epub_drop_docs", action="append", default=None,
                     metavar="DOC", help="--epub: drop a spine document the heuristics "
                                         "kept (file name; repeatable)")
+    sp.add_argument("--ocr", default="", metavar="FOLDER",
+                    help="Book folder in the OCR library (the sister project ocr_texts) to "
+                         "import instead of --url; look it up with ocr-find. Copies the "
+                         "corrected text, headings, pictures and content reviews")
     sp.add_argument("--chapter-pattern", default="auto",
                     choices=_chapter_pattern_choices(), help=_CHAPTER_PATTERN_HELP)
     sp.add_argument("--custom-regex", default=None)
@@ -202,6 +206,11 @@ def _build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--group", dest="groups", action="append", default=None, metavar="ID",
                     help="Join an existing book group (prompts/book_groups.json; repeatable). "
                          "Siblings pre-fill the style guide, address map and glossary")
+
+    # ocr-find ----------------------------------------------------------------
+    of = sub.add_parser("ocr-find", help="Look a book up in the OCR library (read-only), "
+                                         "for setup --ocr")
+    of.add_argument("query", nargs="+", help="Words of the title or the author")
 
     # group <action> / precedent -----------------------------------------------
     grp = sub.add_parser("group", help="Book groups: which books share a cast or a vocabulary")
@@ -663,7 +672,8 @@ def _build_parser() -> argparse.ArgumentParser:
                      help="Config key to set")
     csp.add_argument(
         "--value", required=True,
-        help="Value to persist. Per key: backend=api|subagent|headless; "
+        help="Value to persist. Per key: author=<the book's author>; "
+             "backend=api|subagent|headless; "
              "footnotes_decision=keep|drop|none; "
              "headless_cli=auto|claude|cursor|codex (auto = follow the detected host); "
              "headless_effort_{judges,annotations,translate,footnotes}="
@@ -940,6 +950,7 @@ def _dispatch(args: argparse.Namespace):
         return flow.setup(
             args.project, url=args.url, epub=args.epub, chapter_pattern=args.chapter_pattern,
             epub_keep_docs=args.epub_keep_docs, epub_drop_docs=args.epub_drop_docs,
+            ocr=args.ocr,
             custom_regex=_resolve_custom_regex(args),
             case_sensitive_custom=args.case_sensitive_custom,
             heading_level=args.heading_level, target_language=args.target_language,
@@ -955,6 +966,8 @@ def _dispatch(args: argparse.Namespace):
             footnotes=args.footnotes,
             groups=args.groups,
         )
+    if cmd == "ocr-find":
+        return flow.ocr_find(" ".join(args.query))
     if cmd == "group":
         if args.action == "list":
             return flow.group_list(args.project)
