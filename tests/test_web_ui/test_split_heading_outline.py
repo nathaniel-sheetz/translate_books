@@ -144,6 +144,14 @@ class TestSplitPreviewHeadingOutline:
         assert data["pattern_used"] != "headings"
         assert any("headings.json" in w for w in data["warnings"])
 
+    def test_text_above_the_first_heading_earns_a_warning(self, client, project):
+        _write_outline(project, _MIXED_CASE_BOOK[2:])
+        source = project / "source.txt"
+        source.write_text("To my mother, who knew every bird in the wood by its song alone.\n\n"
+                          + source.read_text(encoding="utf-8"), encoding="utf-8")
+        data = client.post("/api/project/proj1/split/preview", json={}).get_json()
+        assert any("before the first section" in w for w in data["warnings"])
+
     def test_splitter_value_error_is_400_not_500(self, client, project):
         (project / "source.txt").write_text(
             "Chapter I\n\n" + _BODY + "\n\nChapter II\n\n" + _BODY,

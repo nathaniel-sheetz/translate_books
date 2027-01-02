@@ -2,6 +2,19 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.99.0.0] - 2027-01-01
+
+### Added
+- **A book can be started from the OCR library by a few words of its title.** `harness.py ocr-find "<words>"` looks through the sister project `ocr_texts` and lists each match with its title, author, length, content reviews and what its records say about the text: words waiting for review, items flagged for a person, corrections newer than the text, and the score on proofed pages. `setup --ocr <folder>` then imports the corrected text, its headings, its pictures and its content reviews. Nothing is ever written to the library. It is the `ocr_texts` folder beside this repo unless `ocr_library` in `app_config.json` names another.
+- **A second import can't undo work.** `setup --ocr` refuses once the project's `source.txt` differs from the library's, and keeps any picture already in the project. Footnotes and headings left by an earlier source are renamed to `.bak`.
+- **A library book that won't split says what to do next**: the project it was imported into, the `split` command to run, why its headings were not used, and the library's warnings.
+- **The split reports text above the first heading.** It is listed in `dropped` as `before_first_heading`, and more than ten words of it earn a warning, because a dedication or an epigraph there would not be translated.
+- **The split warns when a book's own headings went unused**, which usually means a printed table of contents caught them.
+- `config-set --key author` sets a book's author without running `setup` again.
+
+### Fixed
+- **A heading printed over two lines is found** and becomes one title. It used to be skipped, and its chapter ran into the one before.
+
 ## [0.98.0.0] - 2026-12-31
 
 ### Added

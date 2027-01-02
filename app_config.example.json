@@ -41,6 +41,7 @@
   "alignment": {
     "embed_url": ""
   },
+  "ocr_library": "",
   "save_check": {
     "enabled": true,
     "disabled_rules": [],

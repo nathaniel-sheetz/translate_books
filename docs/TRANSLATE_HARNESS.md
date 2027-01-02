@@ -190,14 +190,15 @@ errors always inline them.
 
 Every command is `python scripts/harness.py <verb> ...`, run from the repo root. All of
 them are non-interactive — none calls `input()`, so none can deadlock an agent. All take
-`--project <slug-or-path>` (except `setup`, where it is optional, and the `collection-*`
-verbs, which name a collection instead) and `--schema`.
+`--project <slug-or-path>` (except `setup`, where it is optional, `ocr-find`, which takes
+search words, and the `collection-*` verbs, which name a collection instead) and `--schema`.
 
 ### Setup and splitting
 
 | Verb | Spends? | What it does |
 |---|---|---|
-| `setup` | no | Create the project, persist config, run ingest + split. `--url` for Gutenberg, `--footnotes import\|drop`, `--chapter-pattern`, `--title` / `--author` |
+| `setup` | no | Create the project, persist config, run ingest + split. `--url` for Gutenberg, `--epub` for a publisher EPUB, `--ocr <folder>` for the OCR library, `--footnotes import\|drop`, `--chapter-pattern`, `--title` / `--author` |
+| `ocr-find` | no | `"<words>"`. Look a book up by title or author in the OCR library: the sister project `ocr_texts`, or `ocr_library` in `app_config.json`. Lists each match with what is known about its text, for `setup --ocr`. Writes nothing |
 | `split-preview` | no | Dry-run a split and print detected sections. Writes nothing |
 | `split` | no | (Re)write `chapters/` from `source.txt` with the chosen controls |
 
@@ -285,7 +286,7 @@ machine label `applied`, never `resolved`. Neither verb needs the web UI to be r
 | `config-set` | Persist a once-per-book decision |
 | `defaults` | Print the decision sheet from the harness defaults file (writes nothing); `--apply [--set section.key=value ...] [--reset]` pins it on the book as `defaults_applied` |
 
-`config-set --key` accepts exactly: `backend`, `footnotes_decision`, `headless_cli`,
+`config-set --key` accepts exactly: `author`, `backend`, `footnotes_decision`, `headless_cli`,
 `always_include_dialogue`, `always_include_image_instructions`, `headless_extra_flags`,
 `headless_prompt_cache`, `triage_headless_cli`, `triage_worker_model`,
 `triage_after_coded`, `image_model`, `figure_max_width`, `figure_quality`,

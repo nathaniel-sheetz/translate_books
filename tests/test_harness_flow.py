@@ -1715,7 +1715,8 @@ def test_split_preview_anchors_on_the_heading_outline(tmp_path: Path):
         ("chapter", "The Crickets School"),
     ]
     assert result["counts"] == {"front_matter": 1, "chapter": 6, "back_matter": 0}
-    assert [d["label"] for d in result["dropped"]] == ["Contents"]
+    assert [d["label"] for d in result["dropped"]
+            if d["reason"] != "before_first_heading"] == ["Contents"]
     assert result["files_written"] is False
     assert not (proj / "chapters").exists()
 
@@ -1792,6 +1793,35 @@ def test_ledger_accounts_for_every_heading(tmp_path: Path):
     assert ledger["chapter_level_headings"] == 8  # every h2, boilerplate included
     assert ledger["sections"] + ledger["dropped"] == 8
     assert ledger["unlocated"] == 0
+
+
+def test_ledger_does_not_count_the_text_above_the_first_heading(tmp_path: Path):
+    proj = _outline_project(tmp_path, _MIXED_CASE_BOOK)
+    before = flow.split_preview(str(proj), pattern_type="auto")["ledger"]
+    source = proj / "source.txt"
+    source.write_text("To my mother, who knew every bird in the wood by its song alone.\n\n"
+                      + source.read_text(encoding="utf-8"), encoding="utf-8")
+
+    result = flow.split_preview(str(proj), pattern_type="auto")
+
+    assert "before_first_heading" in [d["reason"] for d in result["dropped"]]
+    assert result["ledger"] == before
+
+
+def test_config_set_author_leaves_the_split_and_drafts_alone(project: Path):
+    draft = state.harness_dir(project) / "style_guide_draft.txt"
+    draft.parent.mkdir(exist_ok=True)
+    draft.write_text("a draft", encoding="utf-8")
+    chapters = project / "chapters"
+    before = sorted(p.name for p in chapters.iterdir()) if chapters.is_dir() else None
+
+    out = flow.config_set(str(project), key="author", value="  Flora  O'Brien ")
+
+    assert out["value"] == state.load_config(project)["author"] == "Flora O'Brien"
+    assert draft.read_text(encoding="utf-8") == "a draft"
+    assert (sorted(p.name for p in chapters.iterdir()) if chapters.is_dir() else None) == before
+    with pytest.raises(HarnessValidationError, match="must not be empty"):
+        flow.config_set(str(project), key="author", value="  ")
 
 
 def test_unlocated_heading_is_reported_not_silent(tmp_path: Path):

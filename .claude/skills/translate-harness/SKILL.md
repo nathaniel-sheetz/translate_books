@@ -6,6 +6,8 @@ description: |
   the copy/paste-into-an-external-chat loops), pauses for your approval, then runs the
   existing deterministic + API-backed pipeline (chunk -> translate -> combine -> epub).
   Phase-routed: on entry run `status`, then Read only the matching `references/*.md`.
+  A book already in the sister project ocr_texts can be named by a few words of its title
+  ("translate-harness on the burgess seashore book"): `ocr-find` looks it up.
   Use when asked to "translate this book in the harness", "run translate-harness",
   "draft the glossary and style guide with me", or "orchestrate the translation".
 allowed-tools:
@@ -209,6 +211,7 @@ needed. **Redoing chapters that already have translations is NOT a re-run of the
 | You want to… | Signal (`status` / config / files) | Load |
 |---|---|---|
 | Start / ingest a book | no `project.json` / no project yet | `references/setup.md` |
+| Start a book the user only **names** (no URL, no file) | no project of that name; `ocr-find "<words>"` finds it in the OCR library | `references/setup.md` § From the OCR library |
 | Show the decision sheet / pin the defaults (Gate 0) | `status.defaults.gate0` true, or the user wants a pre-made decision changed | `references/defaults.md` |
 | Offer / draft the address map | `style.json` missing **and** `address_map_decision` unset | `references/address-map.md` |
 | Draft or revise the style guide | `style.json` missing/stale | `references/style-guide.md` |
